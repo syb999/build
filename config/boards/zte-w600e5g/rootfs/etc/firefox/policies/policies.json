@@ -1,0 +1,9 @@
+{
+  "policies": {
+    "Preferences": {
+      "fission.autostart": false,
+      "dom.ipc.processCount": 2,
+      "browser.tabs.unloadOnLowMemory": true
+    }
+  }
+}

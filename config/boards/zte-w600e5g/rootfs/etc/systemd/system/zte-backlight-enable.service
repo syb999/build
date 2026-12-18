@@ -1,0 +1,12 @@
+[Unit]
+Description=ZTE W600E5G backlight PWM power enable (GPIO3_PB1)
+After=local-fs.target
+Before=systemd-backlight@backlight.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 105 > /sys/class/gpio/export 2>/dev/null || true; echo out > /sys/class/gpio/gpio105/direction 2>/dev/null || true; echo 1 > /sys/class/gpio/gpio105/value 2>/dev/null || true'
+
+[Install]
+WantedBy=multi-user.target

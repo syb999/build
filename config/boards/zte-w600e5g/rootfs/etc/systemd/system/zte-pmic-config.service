@@ -1,0 +1,10 @@
+[Unit]
+Description=ZTE W600E5G RK809 PMIC power-key long-press config
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/zte-pmic-config.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

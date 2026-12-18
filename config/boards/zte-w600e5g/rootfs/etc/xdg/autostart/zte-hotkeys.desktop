@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ZTE W600E5G Hotkeys
+Comment=F2-F12 media keys, brightness, battery, HDMI toggle, screenshot, panel/mic toggle
+Exec=/usr/local/bin/zte-hotkeys.py
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

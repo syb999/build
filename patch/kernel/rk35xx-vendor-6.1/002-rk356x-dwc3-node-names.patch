@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@localhost>
+Date: Fri, 18 Dec 2026 13:00:00 +0000
+Subject: [PATCH] arm64: dts: rockchip: rk356x: use vendor dwc3 node names
+
+The ZTE W600E5G vendor U-Boot binds its DWC3 (snps,dwc3) driver by the
+node name from the boot_a DTB and only initialises the USB host1 port
+(which carries the internal ITE 048d:8910 keyboard/touchpad) when the
+nodes are named dwc3@fcc00000 / dwc3@fd000000 as in the vendor DTB.
+With the mainline usb@... node names U-Boot falls back to the generic
+xhci driver and the ITE USB device never enumerates on the RK3568
+ZTE W600E5G laptop.  The labels and all DTS references are unchanged.
+---
+ arch/arm64/boot/dts/rockchip/rk356x.dtsi | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk356x.dtsi b/arch/arm64/boot/dts/rockchip/rk356x.dtsi
+--- a/arch/arm64/boot/dts/rockchip/rk356x.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk356x.dtsi
+@@ -584,7 +584,7 @@
+ 		ranges;
+ 		status = "disabled";
+ 
+-		usbdrd_dwc3: usb@fcc00000 {
++		usbdrd_dwc3: dwc3@fcc00000 {
+ 			compatible = "snps,dwc3";
+ 			reg = <0x0 0xfcc00000 0x0 0x400000>;
+ 			interrupts = <GIC_SPI 169 IRQ_TYPE_LEVEL_HIGH>;
+@@ -618,7 +618,7 @@
+ 		ranges;
+ 		status = "disabled";
+ 
+-		usbhost_dwc3: usb@fd000000 {
++		usbhost_dwc3: dwc3@fd000000 {
+ 			compatible = "snps,dwc3";
+ 			reg = <0x0 0xfd000000 0x0 0x400000>;
+ 			interrupts = <GIC_SPI 170 IRQ_TYPE_LEVEL_HIGH>;
+-- 
+2.39.2

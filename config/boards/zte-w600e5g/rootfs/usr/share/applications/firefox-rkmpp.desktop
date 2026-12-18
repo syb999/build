@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Name=Firefox（VPU硬解）
+Name[en]=Firefox (VPU hardware decode)
+Comment=Hardware-decoded video via RK3568 VPU (RDD sandbox disabled)
+Comment[zh_CN]=使用 RK3568 VPU 硬件解码视频（关闭 RDD 沙箱）
+Exec=/usr/local/bin/firefox-rkmpp %u
+Icon=firefox
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=firefox

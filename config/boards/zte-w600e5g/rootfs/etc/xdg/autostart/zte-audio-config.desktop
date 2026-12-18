@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ZTE audio defaults
+Comment=Select RK817 speaker output and external amplifier
+Exec=/usr/local/bin/zte-audio-config.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

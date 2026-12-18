@@ -1,0 +1,12 @@
+[Unit]
+Description=ZTE W600E5G power key long-press shutdown
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/zte-powerkey-longpress.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

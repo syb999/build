@@ -1,0 +1,9 @@
+#!/bin/sh
+# ZTE W600E5G: Firefox with RKMPP VPU hardware decoding.
+# Loads the capability-patched libavcodec58 from /opt/firefox-rkmpp and
+# disables only the RDD media sandbox (its seccomp policy blocks
+# /dev/mpp_service and /dev/rga). Normal Firefox stays sandboxed and
+# software-decodes.
+export LD_LIBRARY_PATH=/opt/firefox-rkmpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export MOZ_DISABLE_RDD_SANDBOX=1
+exec /usr/bin/firefox "$@"

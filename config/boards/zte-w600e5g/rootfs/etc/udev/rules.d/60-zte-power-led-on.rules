@@ -1,0 +1,5 @@
+# ZTE W600E5G: the power-button LED (GPIO3_PB5, DT label power_on) uses the
+# vendor trigger name "power-on" which is not available in the Linux BSP, so
+# leds-gpio leaves it at brightness 0.  Turn it on as soon as the LED class
+# device appears; it is a useful power/activity indicator for the user.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="power_on", ATTR{brightness}="1"

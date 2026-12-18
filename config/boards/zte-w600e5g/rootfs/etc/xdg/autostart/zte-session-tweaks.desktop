@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ZTE W600E5G Session Tweaks
+Comment=Disable DPMS blanking on this board
+Exec=/usr/local/bin/zte-session-tweaks.sh
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

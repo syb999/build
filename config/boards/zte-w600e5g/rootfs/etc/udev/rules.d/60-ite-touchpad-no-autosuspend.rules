@@ -1,0 +1,5 @@
+# Keep the ITE 048d:8910 HID (keyboard/touchpad) device out of runtime
+# autosuspend.  With the default power/control=auto the touchpad interface
+# (usb ...:1.1) ends up suspended and never sends HID reports, so the pointer
+# does not move.  Forcing power/control=on makes the touchpad work.
+ACTION=="add", SUBSYSTEM=="hid", ENV{HID_ID}=="0003:0000048D:00008910", ATTR{power/control}="on"

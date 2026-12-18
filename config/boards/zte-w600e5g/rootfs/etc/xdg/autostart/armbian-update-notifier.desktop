@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Armbian Update Notifier
+Comment=Disabled on ZTE W600E5G to avoid background update-manager CPU/RAM use
+Exec=/usr/libexec/armbian-update-notifier
+Hidden=true
+NoDisplay=true
+X-GNOME-Autostart-enabled=false

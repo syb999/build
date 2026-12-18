@@ -1,0 +1,4 @@
+#!/bin/sh
+# ffmpeg 6.0.1 (rkmpp/rkrga) lives in /opt/ffmpeg6 with its private FFmpeg 6
+# ABI libs so Firefox loads the system libavcodec58 (rkmpp 4.4) instead.
+LD_LIBRARY_PATH=/opt/ffmpeg6/lib exec /opt/ffmpeg6/bin/ffmpeg "$@"

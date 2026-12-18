@@ -1,0 +1,371 @@
+#!/usr/bin/python3
+# ZTE W600E5G display resolution helper (GTK3)
+#   - Internal eDP: logical resolution via xrandr --scale (panel timing stays
+#     1920x1200, so it never loses sync/black-screens).
+#   - HDMI: force-output fixed timing in DT; modes are registered by
+#     zte-hdmi-modes.sh, this tool switches between them.
+#   - Selection is stored in ~/.config/zte-display.conf and re-applied at login
+#     by zte-hdmi-modes.sh.  HDMI changes auto-revert after 10 seconds unless
+#     confirmed, because the sink's EDID is unavailable.
+
+import os
+import re
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk
+
+CONF = os.path.expanduser("~/.config/zte-display.conf")
+
+# (label, scale, logical width, logical height)
+EDP_OPTS = [
+    ("1920x1200（原生）", "1x1", 1920, 1200),
+    ("1680x1050", "0.875x0.875", 1680, 1050),
+    ("1600x1000", "0.833333x0.833333", 1600, 1000),
+    ("1440x900", "0.75x0.75", 1440, 900),
+    ("1280x800", "0.666667x0.666667", 1280, 800),
+]
+
+# (label, mode name)
+HDMI_OPTS = [
+    ("1920x1080 @60Hz（默认）", "1920x1080"),
+    ("1920x1080 @50Hz", "1920x1080_50"),
+    ("1600x900 @60Hz", "1600x900_60"),
+    ("1440x900 @60Hz", "1440x900_60"),
+    ("1366x768 @60Hz", "1366x768_60"),
+    ("1280x1024 @60Hz", "1280x1024_60"),
+    ("1280x720 @60Hz", "1280x720_60"),
+    ("1024x768 @60Hz", "1024x768_60"),
+    ("800x600 @60Hz", "800x600_60"),
+]
+
+
+def xrandr(*args):
+    try:
+        p = subprocess.run(["xrandr", *args], capture_output=True, text=True, timeout=8)
+        return p.returncode, p.stdout, p.stderr.strip()
+    except Exception as e:  # noqa: BLE001
+        return 1, "", str(e)
+
+
+def parse_outputs():
+    rc, out, _ = xrandr("--query")
+    edp = hdmi = None
+    if rc == 0:
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) >= 2 and f[1] == "connected":
+                if f[0].startswith("eDP") and not edp:
+                    edp = f[0]
+                elif f[0].startswith("HDMI") and not hdmi:
+                    hdmi = f[0]
+    return edp, hdmi
+
+
+def output_dims(name):
+    rc, out, _ = xrandr("--query")
+    if rc != 0 or not name:
+        return None
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[0] == name and f[1] == "connected":
+            for tok in f[2:]:
+                m = re.match(r"^(\d+)x(\d+)(?:\+.*)?$", tok)
+                if m:
+                    return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def current_hdmi_mode(name):
+    rc, out, _ = xrandr("--query")
+    if rc != 0 or not name:
+        return None
+    in_block = False
+    for line in out.splitlines():
+        if line and not line[0].isspace():
+            in_block = line.startswith(name + " ")
+            continue
+        if in_block and "*" in line:
+            f = line.split()
+            if f:
+                return f[0]
+    return None
+
+
+CURRENT_LAYOUT = "mirror"
+
+
+def read_conf():
+    global CURRENT_LAYOUT
+    scale, mode, layout = "1x1", "1920x1080", "mirror"
+    if os.path.exists(CONF):
+        try:
+            with open(CONF, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("EDP_SCALE="):
+                        scale = line.split("=", 1)[1]
+                    elif line.startswith("HDMI_MODE="):
+                        mode = line.split("=", 1)[1]
+                    elif line.startswith("DISPLAY_MODE="):
+                        layout = line.split("=", 1)[1]
+        except OSError:
+            pass
+    if layout not in ("mirror", "extend"):
+        layout = "mirror"
+    CURRENT_LAYOUT = layout
+    return scale, mode, layout
+
+
+def save_conf(scale, mode):
+    try:
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        with open(CONF, "w", encoding="utf-8") as fh:
+            fh.write("# written by zte-display-settings\n")
+            fh.write("EDP_SCALE=%s\n" % scale)
+            fh.write("HDMI_MODE=%s\n" % mode)
+            fh.write("DISPLAY_MODE=%s\n" % CURRENT_LAYOUT)
+        os.chmod(CONF, 0o644)
+        return None
+    except OSError as e:
+        return str(e)
+
+
+class DisplaySettings(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="屏幕分辨率")
+        self.set_border_width(12)
+        self.set_default_size(420, -1)
+        self.edp, self.hdmi = parse_outputs()
+        self.busy = False
+        self.dlg = None
+        self.timeout_id = None
+        self.pending_old = None
+        self.pending_new = None
+
+        grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+        self.add(grid)
+
+        row = 0
+        lbl = Gtk.Label(label="笔记本内屏（逻辑分辨率，面板保持 1920x1200）")
+        lbl.set_xalign(0)
+        lbl.set_hexpand(True)
+        grid.attach(lbl, 0, row, 2, 1)
+        row += 1
+
+        self.edp_combo = Gtk.ComboBoxText()
+        self.edp_opts = EDP_OPTS
+        for idx, (text, _s, _w, _h) in enumerate(self.edp_opts):
+            self.edp_combo.append(str(idx), text)
+        grid.attach(Gtk.Label(label="内屏"), 0, row, 1, 1)
+        grid.attach(self.edp_combo, 1, row, 1, 1)
+        row += 1
+
+        lbl = Gtk.Label(label="HDMI 输出（强制输出端口，切换后 10 秒内需确认）")
+        lbl.set_xalign(0)
+        grid.attach(lbl, 0, row, 2, 1)
+        row += 1
+
+        self.hdmi_combo = Gtk.ComboBoxText()
+        self.hdmi_opts = HDMI_OPTS
+        for idx, (text, _m) in enumerate(self.hdmi_opts):
+            self.hdmi_combo.append(str(idx), text)
+        grid.attach(Gtk.Label(label="HDMI"), 0, row, 1, 1)
+        grid.attach(self.hdmi_combo, 1, row, 1, 1)
+        row += 1
+
+        self.status = Gtk.Label(label="")
+        self.status.set_xalign(0)
+        self.status.set_line_wrap(True)
+        grid.attach(self.status, 0, row, 2, 1)
+        row += 1
+
+        box = Gtk.Box(spacing=8)
+        self.apply_btn = Gtk.Button(label="应用")
+        self.apply_btn.connect("clicked", self.on_apply)
+        self.default_btn = Gtk.Button(label="恢复默认")
+        self.default_btn.connect("clicked", self.on_default)
+        close_btn = Gtk.Button(label="关闭")
+        close_btn.connect("clicked", lambda _w: self.destroy())
+        box.pack_start(self.apply_btn, True, True, 0)
+        box.pack_start(self.default_btn, True, True, 0)
+        box.pack_start(close_btn, True, True, 0)
+        grid.attach(box, 0, row, 2, 1)
+
+        self.cur_scale, self.cur_mode = self.detect_current()
+        self.select_opts(self.cur_scale, self.cur_mode)
+        self.update_sensitivity()
+        self.status.set_text(
+            "提示：内屏用缩放实现，不会黑屏。HDMI 模式不读 EDID，若设备不支持，"
+            "10 秒后会自动恢复。"
+        )
+
+    def update_sensitivity(self):
+        self.edp_combo.set_sensitive(bool(self.edp))
+        self.hdmi_combo.set_sensitive(bool(self.hdmi))
+
+    def detect_current(self):
+        scale, mode, layout = read_conf()
+        self.layout = layout
+        # Prefer the live X state so the dialog matches what is on screen.
+        dims = output_dims(self.edp)
+        if dims:
+            for _text, s, w, h in self.edp_opts:
+                if (w, h) == dims:
+                    scale = s
+                    break
+        live_mode = current_hdmi_mode(self.hdmi)
+        if live_mode:
+            for _text, m in self.hdmi_opts:
+                if m == live_mode:
+                    mode = m
+                    break
+        return scale, mode
+
+    def select_opts(self, scale, mode):
+        for idx, (_t, s, _w, _h) in enumerate(self.edp_opts):
+            if s == scale:
+                self.edp_combo.set_active(int(idx))
+                break
+        else:
+            self.edp_combo.set_active(0)
+        for idx, (_t, m) in enumerate(self.hdmi_opts):
+            if m == mode:
+                self.hdmi_combo.set_active(int(idx))
+                break
+        else:
+            self.hdmi_combo.set_active(0)
+
+    def selected_scale(self):
+        idx = self.edp_combo.get_active()
+        return self.edp_opts[idx][1] if idx >= 0 else "1x1"
+
+    def selected_mode(self):
+        idx = self.hdmi_combo.get_active()
+        return self.hdmi_opts[idx][1] if idx >= 0 else "1920x1080"
+
+    def apply_state(self, scale, mode):
+        # Reset scale first so RandR can shrink the screen to the new layout;
+        # changing --scale while already scaled can fail with BadMatch.
+        if self.edp:
+            xrandr("--output", self.edp, "--scale", "1x1")
+        if self.hdmi:
+            rc, _o, err = xrandr("--output", self.hdmi, "--mode", mode)
+            if rc != 0:
+                return err or "设置 HDMI 模式失败"
+        if self.edp:
+            if getattr(self, "layout", "mirror") == "mirror" and self.hdmi:
+                # Copy mode: eDP logical size follows the selected HDMI mode;
+                # both outputs clone the same screen at 0,0.
+                base = mode.split("_")[0]
+                try:
+                    w_s, h_s = base.split("x")[:2]
+                    w, h = int(w_s), int(h_s)
+                except (ValueError, IndexError):
+                    w, h = 1920, 1080
+                scale = "%.6fx%.6f" % (w / 1920.0, h / 1200.0)
+                xrandr("--output", self.hdmi, "--pos", "0x0", "--scale", "1x1")
+                xrandr("--output", self.edp, "--scale", "1x1")
+                rc, _o, err = xrandr("--output", self.edp, "--mode", "1920x1200",
+                                     "--pos", "0x0", "--primary", "--scale", scale)
+                if rc != 0:
+                    return err or "设置内屏缩放失败"
+                rc, _o, err = xrandr("--output", self.hdmi, "--same-as", self.edp)
+                if rc != 0:
+                    return err or "设置复制模式失败"
+                return None
+            try:
+                sx = float(scale.split("x")[0])
+            except (ValueError, IndexError):
+                sx = 1.0
+            target_w = int(round(1920 * sx))
+            if self.hdmi:
+                xrandr("--output", self.hdmi, "--pos", "%dx0" % target_w)
+            rc, _o, err = xrandr("--output", self.edp, "--scale", scale)
+            if rc != 0:
+                return err or "设置内屏缩放失败"
+        return None
+
+    def on_default(self, _widget):
+        self.select_opts("1x1", "1920x1080")
+        self.status.set_text("已选择默认设置（内屏 1920x1200，HDMI 1920x1080），点击「应用」生效。")
+
+    def on_apply(self, _widget):
+        if self.busy:
+            return
+        new_scale, new_mode = self.selected_scale(), self.selected_mode()
+        if new_scale == self.cur_scale and new_mode == self.cur_mode:
+            self.status.set_text("当前已经是这个设置。")
+            return
+        old_scale, old_mode = self.cur_scale, self.cur_mode
+        err = self.apply_state(new_scale, new_mode)
+        if err:
+            self.apply_state(old_scale, old_mode)
+            self.status.set_text("应用失败：%s" % err)
+            return
+        self.busy = True
+        self.apply_btn.set_sensitive(False)
+        self.default_btn.set_sensitive(False)
+        self.pending_old = (old_scale, old_mode)
+        self.pending_new = (new_scale, new_mode)
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self,
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.NONE,
+            text="保留新的分辨率？",
+        )
+        dlg.format_secondary_text(
+            "画面正常请点击「保留」。\n如果画面没有显示或花屏，将在 10 秒后自动恢复原设置。"
+        )
+        dlg.add_button("撤销", Gtk.ResponseType.CANCEL)
+        dlg.add_button("保留", Gtk.ResponseType.OK)
+        self.dlg = dlg
+        self.timeout_id = GLib.timeout_add_seconds(10, self.on_timeout)
+        dlg.connect("response", self.on_dialog_response)
+        dlg.show_all()
+
+    def on_timeout(self):
+        self.timeout_id = None
+        if self.dlg is not None:
+            self.dlg.response(Gtk.ResponseType.CANCEL)
+        return False
+
+    def on_dialog_response(self, dlg, response):
+        if self.timeout_id is not None:
+            GLib.source_remove(self.timeout_id)
+            self.timeout_id = None
+        old_scale, old_mode = self.pending_old
+        new_scale, new_mode = self.pending_new
+        if response == Gtk.ResponseType.OK:
+            self.cur_scale, self.cur_mode = new_scale, new_mode
+            err = save_conf(new_scale, new_mode)
+            if err:
+                self.status.set_text("设置已生效但保存失败：%s" % err)
+            else:
+                self.status.set_text("已应用并保存（开机自动恢复）。")
+        else:
+            self.apply_state(old_scale, old_mode)
+            self.select_opts(old_scale, old_mode)
+            self.status.set_text("已恢复到原来的分辨率。")
+        dlg.destroy()
+        self.dlg = None
+        self.busy = False
+        self.apply_btn.set_sensitive(True)
+        self.default_btn.set_sensitive(True)
+
+
+def main():
+    win = DisplaySettings()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

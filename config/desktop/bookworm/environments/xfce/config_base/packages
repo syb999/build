@@ -1,5 +1,4 @@
 anacron
-apt-xapian-index
 blueman
 bluez
 bluez-cups
@@ -67,7 +66,6 @@ p7zip-full
 pamix
 pasystray
 pavucontrol
-pavumeter
 polkitd
 pkexec
 #printer-driver-all

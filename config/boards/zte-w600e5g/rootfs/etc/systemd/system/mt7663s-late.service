@@ -1,0 +1,13 @@
+[Unit]
+Description=Load mt7663s WiFi after Bluetooth patch download
+After=bluetooth.target
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=/sbin/modprobe mt7663s
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

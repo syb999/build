@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Name=屏幕分辨率
+Comment=调整内屏逻辑分辨率与 HDMI 输出模式
+Keywords=display;settings;screen;resolution;refresh;rate;rotation;external;projectors;monitors;LCD;CRT;HiDPI;屏幕;分辨率;显示;
+Exec=/usr/local/bin/zte-display-settings
+Icon=video-display
+Terminal=false
+Type=Application
+Categories=XFCE;GTK;Settings;DesktopSettings;X-XFCE-SettingsDialog;X-XFCE-HardwareSettings;
+StartupNotify=true
+OnlyShowIn=XFCE;
+X-XfcePluggable=true
+X-XfceHelpPage=display

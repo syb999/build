@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ZTE HDMI extra modes
+Comment=Register common HDMI resolutions for the forced-output HDMI port
+Exec=/usr/local/bin/zte-hdmi-modes.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

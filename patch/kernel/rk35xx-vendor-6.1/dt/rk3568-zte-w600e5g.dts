@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * ZTE W600E5G (RK3568 laptop) - Rockchip BSP 6.1 kernel port
+ * based on rk3568-evb1-ddr4-v10.dtsi + ZTE vendor device tree data
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+#include "rk3568-evb1-ddr4-v10.dtsi"
+#include "rk3568-linux.dtsi"
+
+/ {
+	model = "Rockchip RK3568 EVB1 DDR4 V10 Board";
+	compatible = "rockchip,rk3568-evb1-ddr4-v10", "rockchip,rk3568";
+
+	vcc3v3_lcd_edp: regulator-vcc3v3-lcd-edp {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc3v3_lcd_edp";
+		regulator-boot-on;
+		regulator-always-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		enable-active-high;
+		gpio = <&gpio2 RK_PD5 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&lcd_edp_en>;
+		vin-supply = <&vcc3v3_sys>;
+		regulator-state-mem {
+			regulator-off-in-suspend;
+		};
+	};
+
+	panel-edp {
+		compatible = "boe,nv140wum-n44", "simple-panel";
+		status = "okay";
+		backlight = <&backlight>;
+		power-supply = <&vcc3v3_lcd_edp>;
+		enable-gpios = <&gpio2 RK_PD4 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&edp_panel_en>;
+		prepare-delay-ms = <100>;
+		enable-delay-ms = <50>;
+		unprepare-delay-ms = <500>;
+		disable-delay-ms = <60>;
+		reset-delay-ms = <60>;
+		width-mm = <302>;
+		height-mm = <189>;
+
+		panel-timing {
+			clock-frequency = <164810000>;
+			hactive = <1920>;
+			vactive = <1200>;
+			hfront-porch = <48>;
+			hsync-len = <32>;
+			hback-porch = <180>;
+			vfront-porch = <3>;
+			vsync-len = <6>;
+			vback-porch = <51>;
+			hsync-active = <0>;
+			vsync-active = <0>;
+			de-active = <0>;
+			pixelclk-active = <0>;
+		};
+
+		port {
+			panel_in_edp: endpoint {
+				remote-endpoint = <&edp_out_panel>;
+			};
+		};
+	};
+};
+
+&{/fiq-debugger} {
+	status = "disabled";
+};
+
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart2m0_xfer>;
+	status = "okay";
+};
+
+&backlight {
+	pwms = <&pwm2 0 25000 0>;
+	enable-gpios = <&gpio2 RK_PD3 GPIO_ACTIVE_HIGH>;
+	power-supply = <&vcc3v3_lcd_edp>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&backlight_en_zte>;
+	status = "okay";
+};
+
+&pwm2 {
+	pinctrl-names = "active";
+	pinctrl-0 = <&pwm2m1_pins>;
+	status = "okay";
+};
+
+&vcc3v3_lcd0_n {
+	status = "disabled";
+};
+
+&vcc3v3_lcd1_n {
+	status = "disabled";
+};
+
+&vcc5v0_otg {
+	regulator-boot-on;
+	regulator-always-on;
+};
+
+/* Audio: RK817/RK809 codec @ i2c0 0x20.  The laptop uses an external speaker
+ * amplifier enabled by GPIO3_PC3 (product dtb: use-ext-amplifier +
+ * spk-ctl-gpios = <&gpio3 19 GPIO_ACTIVE_HIGH>). */
+&rk809_codec {
+	hp-volume = <10>;
+	spk-volume = <3>;
+	use-ext-amplifier;
+	spk-ctl-gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_HIGH>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s1m0_mclk &spk_ctl_zte>;
+};
+
+/* Built-in microphone is the PDM mic array (product dtb: pdm-mic-array okay,
+ * dummy-codec with dmicen-gpios = <&gpio2 30 GPIO_ACTIVE_HIGH> i.e. GPIO2_PD6). */
+&pdm {
+	/* Match vendor pins: clk, clk1, sdi1 (using sdi0-3 conflicts with
+	 * i2s1m0_sdi0 on GPIO1_PB3 which this board uses for the codec). */
+	pinctrl-0 = <&pdmm0_clk &pdmm0_clk1 &pdmm0_sdi1>;
+	rockchip,path-map = <1 2 3 0>;
+	status = "okay";
+};
+
+&pdmics {
+	dmicen-gpios = <&gpio2 RK_PD6 GPIO_ACTIVE_HIGH>;
+	wakeup-delay-ms = <50>;
+	status = "okay";
+};
+
+&pdm_mic_array {
+	status = "okay";
+};
+
+/* Built-in USB webcam (Luxvisions HD WebCam 30c9:003d) is powered by
+ * GPIO3_PA2 (vendor zte-gpio-ctl gpio-cameraen). Keep it enabled. */
+&gpio3 {
+	camera_pwr_hog: camera-pwr-hog {
+		gpio-hog;
+		gpios = <RK_PA2 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "camera-power";
+	};
+	/* Vendor zte-gpio-ctl gpio-pwmenable: GPIO3_PB1 enables the eDP
+	 * backlight PWM/boost supply. Without it the panel stays black even
+	 * though pwm-backlight, PD3/PD4 and vcc3v3_lcd_edp all report enabled. */
+	backlight_pwr_hog: backlight-pwr-hog {
+		gpio-hog;
+		gpios = <RK_PB1 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "backlight-pwmenable";
+	};
+};
+
+/* PDM microphone array power/clock enable: GPIO2_PD6 (product dummy-codec
+ * dmicen-gpios). Mainline rockchip,dummy-codec ignores dmicen-gpios, so keep
+ * it high with a GPIO hog. */
+&gpio2 {
+	dmic_pwr_hog: dmic-pwr-hog {
+		gpio-hog;
+		gpios = <RK_PD6 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "dmic-enable";
+	};
+};
+
+/* Battery + charger on i2c0 (RK809 PMIC bus):
+ *   - bq25703 charger @0x6b (kernel driver CONFIG_CHARGER_BQ25700)
+ *   - bq40z50 smart battery @0x0b (SBS-compatible, mainline sbs-battery driver)
+ * Values taken from the ZTE vendor device tree (u_017). */
+&i2c0 {
+	status = "okay";
+
+	bq25700@6b {
+		compatible = "ti,bq25703";
+		reg = <0x6b>;
+		interrupt-parent = <&gpio3>;
+		interrupts = <RK_PA3 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&charger_ok_int>;
+		extcon = <&usb2phy0>;
+		ti,charge-current = <3000000>;
+		ti,max-charge-voltage = <8700000>;
+		ti,max-input-voltage = <20000000>;
+		ti,max-input-current = <2000000>;
+		ti,input-current = <2000000>;
+		ti,input-current-sdp = <2000000>;
+		ti,input-current-dcp = <2000000>;
+		ti,input-current-cdp = <2000000>;
+		ti,input-current-dc = <2000000>;
+		ti,minimum-sys-voltage = <6912000>;
+		ti,otg-voltage = <5000000>;
+		ti,otg-current = <2000000>;
+		pd-charge-only = <0>;
+		status = "okay";
+	};
+
+	battery@b {
+		compatible = "sbs,sbs-battery";
+		reg = <0x0b>;
+		sbs,i2c-retry-count = <2>;
+		sbs,poll-retry-count = <10>;
+		status = "okay";
+	};
+};
+
+/* eDP display on VP1 */
+&edp {
+	/delete-property/ hpd-gpios;
+	force-hpd;
+	status = "okay";
+
+	ports {
+		port@1 {
+			reg = <1>;
+
+			edp_out_panel: endpoint {
+				remote-endpoint = <&panel_in_edp>;
+			};
+		};
+	};
+};
+
+&edp_phy {
+	status = "okay";
+};
+
+&edp_in_vp0 {
+	status = "disabled";
+};
+
+&edp_in_vp1 {
+	status = "okay";
+};
+
+&route_edp {
+	status = "okay";
+	connect = <&vp1_out_edp>;
+};
+
+/* Wi-Fi: MT7661 SDIO on sdmmc1 (fe2c0000), reset/enable gpio0 PB5 */
+&sdio_pwrseq {
+	clocks = <&rk809 1>;
+	clock-names = "ext_clock";
+	pinctrl-names = "default";
+	pinctrl-0 = <&wifi_enable_zte>;
+	post-power-on-delay-ms = <200>;
+	reset-gpios = <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;
+};
+
+&sdmmc1 {
+	/* MT7661/MT7663S SDIO does not survive SDR104/150MHz on this board with
+	 * the mainline mt76 driver (CMD52 timeouts, probe -110); 50MHz high-speed works. */
+	max-frequency = <50000000>;
+	bus-width = <4>;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	non-removable;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmmc1_bus4 &sdmmc1_clk &sdmmc1_cmd>;
+	status = "okay";
+};
+
+&sdmmc2 {
+	status = "disabled";
+};
+
+&sdmmc0 {
+	status = "disabled";
+};
+
+&wireless_wlan {
+	status = "disabled";
+};
+
+&wireless_bluetooth {
+	status = "disabled";
+};
+
+/* USB: OTG0 port (fcc00000, second USB-A connector) is host-only */
+&usbdrd_dwc3 {
+	dr_mode = "host";
+	/delete-property/ extcon;
+	/delete-property/ snps,parkmode-disable-hs-quirk;
+	/delete-property/ snps,parkmode-disable-ss-quirk;
+	snps,xhci-trb-ent-quirk;
+	snps,usb2-lpm-disable;
+	status = "okay";
+};
+
+/* Match vendor USB host1 quirks (vendor DTB has both; the mainline/EVB node
+ * omitted them).  U-Boot's DWC3/XHCI init and Linux both read these. */
+&usbhost_dwc3 {
+	/delete-property/ snps,parkmode-disable-hs-quirk;
+	/delete-property/ snps,parkmode-disable-ss-quirk;
+	snps,xhci-trb-ent-quirk;
+	snps,usb2-lpm-disable;
+};
+
+&pinctrl {
+	zte {
+		wifi_enable_zte: wifi-enable-zte {
+			rockchip,pins = <0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		backlight_en_zte: backlight-en-zte {
+			rockchip,pins = <2 RK_PD3 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		edp_panel_en: edp-panel-en {
+			rockchip,pins = <2 RK_PD4 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		lcd_edp_en: lcd-edp-en {
+			rockchip,pins = <2 RK_PD5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		charger_ok_int: charger-ok-int {
+			rockchip,pins = <3 RK_PA3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+
+		spk_ctl_zte: spk-ctl-zte {
+			rockchip,pins = <3 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		/* Vendor gpio-leds pinmux (vendor DTB "leds" pinctrl group). */
+		leds_gpio: leds-gpio {
+			rockchip,pins =
+				<1 RK_PD5 RK_FUNC_GPIO &pcfg_pull_down>,
+				<3 RK_PA7 RK_FUNC_GPIO &pcfg_pull_down>,
+				<3 RK_PB5 RK_FUNC_GPIO &pcfg_pull_down>,
+				<0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_down>,
+				<3 RK_PA4 RK_FUNC_GPIO &pcfg_pull_down>,
+				<2 RK_PA1 RK_FUNC_GPIO &pcfg_pull_up>,
+				<0 RK_PC0 RK_FUNC_GPIO &pcfg_pull_down>,
+				<2 RK_PB1 RK_FUNC_GPIO &pcfg_pull_none>,
+				<2 RK_PC6 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+/* Disable EVB peripherals not present on this laptop */
+&gmac0 { status = "disabled"; };
+&gmac1 { status = "disabled"; };
+&pcie3x2 { status = "disabled"; };
+&sata2 { status = "disabled"; };
+&dsi0 { status = "disabled"; };
+&dsi0_in_vp1 { status = "disabled"; };
+&dsi0_in_vp0 { status = "disabled"; };
+&dsi1 { status = "disabled"; };
+&dsi1_in_vp1 { status = "disabled"; };
+&dsi1_in_vp0 { status = "disabled"; };
+&video_phy0 { status = "disabled"; };
+&video_phy1 { status = "disabled"; };
+/* HDMI output present on this laptop (product dtb u_017: route-hdmi okay,
+ * hdmi_in_vp0 okay, hdmi_in_vp1 disabled). eDP stays on VP1, HDMI uses VP0. */
+&hdmi {
+	status = "okay";
+	/* The HDMI HPD signal is not asserted on this board (PHY_STAT0 HPD=0,
+	 * connector stays disconnected even with a live sink), so force a
+	 * fixed 1920x1080p60 output; tested working on an external display. */
+	force-output;
+	force_timing {
+		clock-frequency = <148500000>;
+		hactive = <1920>;
+		vactive = <1080>;
+		hfront-porch = <88>;
+		hsync-len = <44>;
+		hback-porch = <148>;
+		vfront-porch = <4>;
+		vsync-len = <5>;
+		vback-porch = <36>;
+		hsync-active = <1>;
+		vsync-active = <1>;
+		de-active = <1>;
+		pixelclk-active = <0>;
+	};
+};
+&hdmi_in_vp0 { status = "okay"; };
+&hdmi_in_vp1 { status = "disabled"; };
+&hdmi_sound { status = "okay"; };
+&route_hdmi {
+	status = "okay";
+	connect = <&vp0_out_hdmi>;
+};
+&csi2_dphy_hw { status = "disabled"; };
+&csi2_dphy0 { status = "disabled"; };
+&rkisp { status = "disabled"; };
+&rkisp_mmu { status = "disabled"; };
+&rkisp_vir0 { status = "disabled"; };
+&i2c1 { status = "disabled"; };
+&i2c4 { status = "disabled"; };
+&uart8 { status = "disabled"; };
+&sfc { status = "disabled"; };
+
+/* Vendor rk3568-linux.dtsi forces console=ttyFIQ0/root=PARTUUID in /chosen;
+ * drop it so U-Boot's bootargs (console=ttyS2,115200 + root=UUID) is used. */
+&{/chosen} {
+	/delete-property/ bootargs;
+};
+
+/* Vendor gpio-leds: the U-Boot board code (board_late_init) looks these up by
+ * label and drives the EC reset line LOW ("set ec reset OFF") and hallup
+ * protect OFF before booting.  Without the ec_reset entry the EC/keyboard/
+ * touchpad controller stays held in reset and the ITE 048d:8910 USB device
+ * never enumerates (no keyboard, no touchpad).  Also gives userspace the
+ * battery/power/mic LEDs. */
+&leds {
+	pinctrl-names = "default";
+	pinctrl-0 = <&leds_gpio>;
+	/delete-node/ work;
+
+	red-led {
+		gpios = <&gpio1 RK_PD5 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "battery-charging";
+		label = "battery_charging";
+		default-state = "keep";
+		retain-state-suspended;
+	};
+
+	green-led {
+		gpios = <&gpio3 RK_PA7 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "battery-full";
+		label = "battery_full";
+		default-state = "keep";
+		retain-state-suspended;
+	};
+
+	power-led {
+		gpios = <&gpio3 RK_PB5 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "power-on";
+		label = "power_on";
+		default-state = "keep";
+		retain-state-suspended;
+	};
+
+	lowpower-led {
+		gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "lowpower-on";
+		label = "lowpower_on";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	mic-led {
+		gpios = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "mic-on";
+		label = "mic_on";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	ec-led {
+		gpios = <&gpio2 RK_PA1 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "ec-reset";
+		label = "ec_reset";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	hallupclk-led {
+		gpios = <&gpio0 RK_PC0 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "hallup-change";
+		label = "hallup_change";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	hallupinput-led {
+		gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "hallup-state";
+		label = "hallup_state";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	hallupon-led {
+		gpios = <&gpio2 RK_PB1 GPIO_ACTIVE_HIGH>;
+		linux,default-trigger = "hallup-protect";
+		label = "hallup_protect";
+		default-state = "on";
+		retain-state-suspended;
+	};
+};
+
+/* Vendor board-control node read by the vendor U-Boot zte-gpio-ctl driver at
+ * boot (same properties as the stock vendor DTB).  The stock U-Boot requests
+ * these GPIOs and programs them (USB2 hub reset / master reset / backlight
+ * PWM enable, etc.) before booting Linux.  On TF-card boot U-Boot used to read
+ * the vendor boot_a DTB; with Armbian in boot_a the node disappeared and U-Boot
+ * left the USB hub/reset and backlight-power pins unconfigured (no keyboard,
+ * touchpad, hub, or backlight).  Keeping this node makes U-Boot do the same
+ * board init as before; Linux has no driver for it and simply ignores it. */
+/ {
+	ztegpioctl {
+		compatible = "zte-gpio-ctl";
+		status = "okay";
+		gpio-cameraen = <&gpio3 RK_PA2 GPIO_ACTIVE_HIGH>;
+		gpio-zmpoweren = <&gpio3 RK_PA6 GPIO_ACTIVE_HIGH>;
+		gpio-zmswitchen = <&gpio1 RK_PB1 GPIO_ACTIVE_HIGH>;
+		gpio-zmsleepen = <&gpio0 RK_PC1 GPIO_ACTIVE_HIGH>;
+		gpio-zmreseten = <&gpio0 RK_PC7 GPIO_ACTIVE_HIGH>;
+		gpio-zmadb2usben = <&gpio2 RK_PD7 GPIO_ACTIVE_LOW>;
+		gpio-usb2hubrst = <&gpio0 RK_PB0 GPIO_ACTIVE_HIGH>;
+		gpio-masterresten = <&gpio0 RK_PC4 GPIO_ACTIVE_HIGH>;
+		gpio-ecpoweren = <&gpio3 RK_PA1 GPIO_ACTIVE_HIGH>;
+		gpio-smallresten = <&gpio3 RK_PA0 GPIO_ACTIVE_HIGH>;
+		gpio-pwmenable = <&gpio3 RK_PB1 GPIO_ACTIVE_HIGH>;
+		gpio-btreset = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
+		gpio-wifireset = <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;
+	};
+};
