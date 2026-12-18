@@ -88,15 +88,75 @@ A ready helper for the 16G TF card is `/home/oem/rk3568-w600e5g/write_image_card
 
 ### 3. Boot from USB/TF via TTL U-Boot
 
-Connect the USB-TTL adapter to the laptop debug UART (`/dev/ttyUSB0` on host,
-115200 8N1).  Keep the USB/TF reader in a working USB-A port.  Vendor U-Boot has
-`bootdelay=0`; send Ctrl+C continuously while powering on to interrupt autoboot
-at the `=>` prompt, then run:
+This board has no exposed recovery button and vendor U-Boot has `bootdelay=0`
+(`bootcmd=boot_android`), so the only way to boot the USB/TF image without
+changing eMMC is to interrupt U-Boot over the debug UART with a USB-TTL adapter.
+
+#### 3.1 Hardware connection
+
+- Use a **3.3V** USB-TTL adapter (CH340/CH341, FT232, CP2102, etc.). Do **not**
+  connect the adapter's VCC/5V pin; power the laptop from its own power button.
+- Connect only three wires to the laptop's debug UART header/pads:
+  - adapter **GND** ↔ laptop **GND**
+  - adapter **TX** ↔ laptop **RX**
+  - adapter **RX** ↔ laptop **TX**
+- Serial setting: **115200 baud, 8 data bits, no parity, 1 stop bit, no flow
+  control (115200 8N1), 3.3V TTL**.
+- On the host the adapter appears as `/dev/ttyUSB0` (or `/dev/ttyUSB1`; check
+  `dmesg | tail` after plugging it in). The user must be in the `dialout` group
+  (`sudo usermod -aG dialout "$USER"`, then log out/in).
+
+#### 3.2 Open the serial console on the host
+
+Use one of these (all are 115200 8N1):
+
+```bash
+# picocom (quit: Ctrl+A then Ctrl+X)
+picocom -b 115200 /dev/ttyUSB0
+
+# or screen (quit: Ctrl+A then K)
+screen /dev/ttyUSB0 115200
+
+# or minicom (quit: Ctrl+A then X)
+minicom -D /dev/ttyUSB0 -b 115200
+```
+
+If you need a raw non-interactive capture, Python can open the port with
+`termios`. On CH340/CH341 adapters that produce no bytes after re-plugging,
+assert DTR and RTS (`TIOCMBIS` with bits `0x002|0x004`) before reading.
+
+#### 3.3 Interrupt U-Boot and enter the `=>` prompt
+
+`bootdelay=0` means the autoboot countdown is effectively zero. Start the
+serial terminal **first**, then:
+
+1. Put the USB/TF reader with the Armbian image into a working USB-A port
+   (keep it plugged in; re-plugging after U-Boot is up often does not
+   enumerate it).
+2. In the serial terminal, press and **hold Ctrl+C** (so the host continuously
+   sends `0x03` bytes) and, while holding it, press the laptop power button.
+3. Keep sending Ctrl+C for 1–2 seconds.  When U-Boot prints its banner and
+   `Hit key to stop autoboot('CTRL+C')`, release Ctrl+C.  You should get the
+   `=>` prompt.
+4. If the laptop starts booting eMMC/Android instead, force power off with a
+   ~12 s power-button hold, wait 2 s, and repeat from step 2 with Ctrl+C sent
+   before power-on.  If the terminal shows nothing, check TX/RX/GND wiring,
+   3.3V adapter, `/dev/ttyUSB0` selection and that baud is 115200.
+
+At the `=>` prompt run:
 
 ```text
 usb reset
 usb storage
 usb tree
+```
+
+Expected: `usb storage` reports `1 Storage Device(s) found` (or the reader in
+`usb tree`/`usb info`); `usb tree` shows the USB card reader/USB stick.
+
+#### 3.4 Load the Armbian image and boot it
+
+```text
 fatload usb 0:1 0x280000 Image
 fatload usb 0:1 0xa200000 uInitrd
 fatload usb 0:1 0xa100000 dtb/rockchip/rk3568-zte-w600e5g.dtb
@@ -104,17 +164,32 @@ setenv bootargs "root=/dev/sda2 rootwait rootfstype=ext4 console=ttyS2,115200 ea
 booti 0x280000 0xa200000 0xa100000
 ```
 
-Notes:
+Each `fatload` must report the bytes read (for example `48... bytes read`).
+`root=/dev/sda2` assumes the USB/TF reader is the first USB disk; if the root
+partition enumerates as `/dev/sdb2`, adjust `root=` accordingly.
 
-- The Armbian bootfs has `Image`, `uInitrd` at its FAT root and the DTB at
-  `dtb/rockchip/rk3568-zte-w600e5g.dtb` (no `boot/` prefix).
-- `booti` strips the U-Boot legacy header from `uInitrd`; this is correct for
-  TF/USB boot.  Do not use `uInitrd` inside eMMC `boot_a` (see below).
-- If `usb storage` reports `0 Storage Device(s) found`, power-cycle with the
-  reader firmly in the working USB-A port; re-plugging while U-Boot is already
-  running often does not enumerate it.
-- This TF/USB boot is per power-on only (vendor U-Boot cannot `saveenv`); the
-  eMMC `boot_a` remains untouched until step 4.
+#### 3.5 Verify and troubleshoot
+
+- To inspect the bootfs before loading:
+  ```text
+  fatls usb 0:1 /
+  fatls usb 0:1 /dtb/rockchip
+  ```
+  The Armbian 25.05 image stores `Image` and `uInitrd` at the FAT root and the
+  DTB at `dtb/rockchip/rk3568-zte-w600e5g.dtb` (there is no `boot/` prefix).
+- If `usb storage` prints `0 Storage Device(s) found`, power-cycle with the
+  reader firmly in the **working USB-A port** (try the other USB-A port if
+  needed) and re-enter U-Boot; re-plugging while the prompt is already open
+  usually does not help.
+- If a `fatload` says `File not found`, check the exact path with `fatls`; if
+  it says no partition, verify `usb reset; usb storage` succeeded first.
+- `booti` in this TF/USB path strips the 64-byte legacy header from `uInitrd`
+  correctly. Do not use `uInitrd` inside eMMC `boot_a` (see step 4); eMMC
+  `boot_a` needs the raw gzip initrd.
+- This TF/USB boot is per power-on only: vendor U-Boot cannot `saveenv`, and
+  eMMC `boot_a` is untouched until step 4. After booting, verify
+  `findmnt -no SOURCE /` is `/dev/sda2` (USB/TF) before running the eMMC
+  installer.
 
 ### 4. Install the validated USB/TF system to eMMC
 
