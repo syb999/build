@@ -1,0 +1,136 @@
+--- a/drivers/power/supply/bq25700_charger.c
++++ b/drivers/power/supply/bq25700_charger.c
+@@ -176,6 +176,7 @@
+ 	struct delayed_work		host_work1;
+ 	struct delayed_work		discnt_work1;
+ 	struct delayed_work		irq_work;
++	struct delayed_work		chg_poll_work;
+ 	struct notifier_block		cable_cg_nb;
+ 	struct notifier_block		cable_host_nb;
+ 	struct notifier_block		cable_cg_nb1;
+@@ -1114,6 +1115,63 @@
+ 	bq25700_field_write(charger, CHARGE_CURRENT, charger->init_data.ichg);
+ }
+ 
++/*
++ * Poll AC presence and keep charging enabled.
++ *
++ * The vendor IRQ handler only refreshed the cached state / enabled charging
++ * when AC_STAT became 0 (unplug); plugging the adapter while running on
++ * battery left charger->state.ac_stat at 0 (power_supply online/status stuck
++ * at "Discharging") and never restored CHARGE_CURRENT, so the battery stayed
++ * at "Not charging" until reboot.  Poll instead of relying on the level IRQ
++ * (which also fires continuously while AC is present on this board).
++ */
++static void bq25700_poll_work(struct work_struct *work)
++{
++	struct bq25700_device *charger = container_of(work,
++			struct bq25700_device, chg_poll_work.work);
++	struct bq25700_state old = charger->state;
++	struct bq25700_state state;
++	bool changed;
++
++	bq25700_get_chip_state(charger, &state);
++
++	if (state.ac_stat) {
++		if (!old.ac_stat) {
++			/* AC just plugged in: set input/charge current again */
++			bq25700_enable_charger(charger,
++					       charger->init_data.input_current_dcp);
++			bq25700_get_chip_state(charger, &state);
++		} else {
++			int cur = bq25700_field_read(charger, CHARGE_CURRENT);
++
++			if (cur >= 0 && cur != (int)charger->init_data.ichg)
++				bq25700_field_write(charger, CHARGE_CURRENT,
++						    charger->init_data.ichg);
++		}
++	} else if (old.ac_stat) {
++		bq25700_disable_charge(charger);
++	}
++
++	changed = (old.ac_stat != state.ac_stat) ||
++		  (old.in_fchrg != state.in_fchrg) ||
++		  (old.in_pchrg != state.in_pchrg) ||
++		  (old.fault_acov != state.fault_acov) ||
++		  (old.fault_batoc != state.fault_batoc) ||
++		  (old.fault_acoc != state.fault_acoc) ||
++		  (old.sysovp_stat != state.sysovp_stat);
++	charger->state = state;
++	if (changed) {
++		dev_info(charger->dev,
++			 "charger: ac=%d chrg=%d/%d fault=%d/%d/%d\n",
++			 state.ac_stat, state.in_fchrg, state.in_pchrg,
++			 state.fault_acov, state.fault_batoc, state.fault_acoc);
++		power_supply_changed(charger->supply_charger);
++	}
++
++	schedule_delayed_work(&charger->chg_poll_work,
++			      msecs_to_jiffies(1000));
++}
++
+ static enum power_supply_property bq25700_power_supply_props[] = {
+ 	POWER_SUPPLY_PROP_MANUFACTURER,
+ 	POWER_SUPPLY_PROP_STATUS,
+@@ -1317,7 +1375,7 @@
+ 	return NOTIFY_OK;
+ }
+ 
+-static irqreturn_t bq25700_irq_handler_thread(int irq, void *private)
++static irqreturn_t __maybe_unused bq25700_irq_handler_thread(int irq, void *private)
+ {
+ 	struct bq25700_device *charger = private;
+ 	int irq_flag;
+@@ -1957,7 +2015,6 @@
+ 	struct device_node *charger_np;
+ 	int ret = 0;
+ 	u32 i = 0;
+-	int irq_flag;
+ 
+ 	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_WORD_DATA))
+ 		return -EIO;
+@@ -2060,30 +2117,15 @@
+ 	bq25700_power_supply_init(charger);
+ 	bq25700_init_usb(charger);
+ 
+-	if (client->irq < 0) {
+-		dev_err(dev, "No irq resource found.\n");
+-		return client->irq;
+-	}
+-
+-	if (bq25700_field_read(charger, AC_STAT))
+-		irq_flag = IRQF_TRIGGER_LOW;
+-	else
+-		irq_flag = IRQF_TRIGGER_HIGH;
+-
+-	device_init_wakeup(dev, 1);
+-
+-	ret = devm_request_threaded_irq(dev, client->irq, NULL,
+-					bq25700_irq_handler_thread,
+-					irq_flag | IRQF_ONESHOT,
+-					"bq25700_irq", charger);
+-	if (ret)
+-		goto irq_fail;
+-	enable_irq_wake(client->irq);
++	/* The vendor level IRQ handler is broken for AC plug-in and the IRQ
++	 * fires continuously while AC is present on this laptop.  Use the
++	 * 1 s polling work instead. */
++	INIT_DELAYED_WORK(&charger->chg_poll_work, bq25700_poll_work);
++	schedule_delayed_work(&charger->chg_poll_work, msecs_to_jiffies(1000));
+ 
+ 	bq25700_charger = charger;
+ 
+-irq_fail:
+-	return ret;
++	return 0;
+ }
+ 
+ static void bq25700_shutdown(struct i2c_client *client)
+@@ -2116,6 +2158,7 @@
+ 	struct bq25700_device *charger = dev_get_drvdata(dev);
+ 
+ 	bq25700_field_write(charger, EN_LWPWR, 0);
++	schedule_delayed_work(&charger->chg_poll_work, 0);
+ 
+ 	return 0;
+ }

@@ -1,0 +1,23 @@
+#!/bin/sh
+# ZTE W600E5G Flasher launcher: runs as root via pkexec when started from the
+# desktop icon as a normal user; keeps the X11 display/authority working.
+APP=/usr/lib/zte-w600e5g-flasher/zte-w600e5g-flasher
+
+if [ "$(id -u)" -eq 0 ]; then
+    exec "$APP" "$@"
+fi
+
+if [ -z "${DISPLAY:-}" ]; then
+    echo "ZTE W600E5G Flasher 需要图形桌面环境（DISPLAY 未设置）。" >&2
+    exit 1
+fi
+
+if ! command -v pkexec >/dev/null 2>&1; then
+    echo "缺少 pkexec（polkit），请安装 policykit-1 / pkexec 后重试。" >&2
+    exit 1
+fi
+
+XAUTH="${XAUTHORITY:-$HOME/.Xauthority}"
+exec pkexec env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTH" \
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+    "$APP" "$@"

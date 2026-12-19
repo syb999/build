@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+
+DESKTOP=/usr/share/applications/zte-w600e5g-flasher.desktop
+
+# Put a double-clickable launcher on each existing user's desktop.
+for home in /home/*; do
+    [ -d "$home" ] || continue
+    user=$(basename "$home")
+    id "$user" >/dev/null 2>&1 || continue
+    uid=$(id -u "$user" 2>/dev/null || echo 0)
+    [ "$uid" -ge 1000 ] || continue
+    [ -d "$home" ] || continue
+
+    desk=""
+    if command -v runuser >/dev/null 2>&1 && command -v xdg-user-dir >/dev/null 2>&1; then
+        desk=$(runuser -u "$user" -- xdg-user-dir DESKTOP 2>/dev/null || true)
+    fi
+    if [ -z "$desk" ] || [ ! -d "$desk" ]; then
+        for cand in "$home/桌面" "$home/Desktop"; do
+            if [ -d "$cand" ]; then desk="$cand"; break; fi
+        done
+    fi
+    [ -n "$desk" ] || desk="$home/Desktop"
+    mkdir -p "$desk" 2>/dev/null || continue
+
+    cp "$DESKTOP" "$desk/zte-w600e5g-flasher.desktop"
+    chown "$user:$user" "$desk/zte-w600e5g-flasher.desktop" 2>/dev/null || true
+    chmod 755 "$desk/zte-w600e5g-flasher.desktop"
+
+    if command -v gio >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+        sum=$(sha256sum "$desk/zte-w600e5g-flasher.desktop" | awk '{print $1}')
+        runuser -u "$user" -- gio set -t string "$desk/zte-w600e5g-flasher.desktop" metadata::trusted true >/dev/null 2>&1 || true
+        runuser -u "$user" -- gio set -t string "$desk/zte-w600e5g-flasher.desktop" metadata::xfce-exe-checksum "$sum" >/dev/null 2>&1 || true
+    fi
+done
+
+exit 0

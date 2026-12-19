@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ZTE W600E5G 刷机工具
+Name[en]=ZTE W600E5G Flasher
+Comment=写入 U 盘/TF 卡、TTL 引导到 U 盘启动并安全写入笔记本 eMMC
+Comment[en]=Write USB/TF card, TTL-boot it, and safely install to ZTE W600E5G eMMC
+Exec=/usr/bin/zte-w600e5g-flasher %F
+Icon=zte-w600e5g-flasher
+Terminal=false
+Categories=Utility;
+Keywords=ZTE;W600E5G;ARMBIAN;flasher;刷机;eMMC;
+StartupNotify=true
+StartupWMClass=zte-w600e5g-flasher

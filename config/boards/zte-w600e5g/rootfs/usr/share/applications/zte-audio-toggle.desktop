@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=切换音频输出（HDMI / 内置扬声器）
+Name[en]=Switch Audio Output (HDMI / Speakers)
+Comment=Toggle PulseAudio default sink between HDMI/TV and the built-in speaker card
+Exec=/usr/local/bin/zte-audio-toggle.sh
+Icon=audio-speakers
+Terminal=false
+Categories=Utility;

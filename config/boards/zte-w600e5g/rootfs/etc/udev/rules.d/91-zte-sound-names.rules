@@ -1,0 +1,8 @@
+# ZTE W600E5G: give PulseAudio distinguishable ALSA card descriptions.
+# Without overwriting SOUND_FORM_FACTOR (78-sound-card.rules sets "internal"
+# for every platform sound card), all three cards appear in the desktop sound
+# settings as an identical "Built-in Audio Stereo".  Match stable parent
+# platform device names so renaming the ALSA card in DTS does not break this.
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="rk809-sound", ENV{SOUND_FORM_FACTOR}="speaker"
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="hdmi-sound", ENV{SOUND_FORM_FACTOR}="tv"
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="spdif-sound", ENV{SOUND_FORM_FACTOR}="computer"

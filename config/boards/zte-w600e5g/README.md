@@ -30,6 +30,16 @@ Output image contains:
 - `/boot/armbianEnv.txt` with `serialcon=ttyS2`, `serialbaud=115200` (vendor U-Boot
   debug UART is 115200; 1.5M is not supported on this board)
 - MT7663/MT7661 SDIO WiFi firmware under `/lib/firmware/mediatek/`
+- `/boot/zte-logo.bmp.gz`: original 天翼云 boot splash (1920x1080 BMP, ~12 KB
+  gzipped, extracted from the vendor boot_a resource). When the flasher builds
+  `boot_a_armbian.img` it wraps this into a minimal 4-entry Rockchip RSCE
+  image (rk-kernel.dtb + rk3568-w600e5g HW-ADC DTB + logo.bmp +
+  logo_kernel.bmp) and writes it as the Android boot image **second** stage;
+  the DTB entries are mandatory: vendor U-Boot's `resource_read_hwid_dtb()`
+  always reads the kernel DTB from the RSCE resource when a second stage is
+  present, and a logo-only resource fails with `Failed to load DTB, ret=-19`
+  / `Failed to load android image` (boot loop). With the DTB entries vendor
+  U-Boot shows the logo and boots normally.
 - `blacklist-mt7663s.conf` + `mt7663s-late.service` (works around the shared
   ROM-patch semaphore between btmtksdio and mt7663s: WiFi loads 3s after BT)
 - Rockchip accelerator userspace (copied from `config/boards/zte-w600e5g/rootfs`
@@ -212,6 +222,20 @@ and only touch `/dev/mmcblk0p20` (`userdata`) and `/dev/mmcblk0p11` (`boot_a`).
    `uInitrd` must be stripped of its 64-byte U-Boot legacy header; verify the
    first bytes are `1f 8b` (`gzip -t`):
 
+   The flasher GUI builds this automatically when preparing a card.  On the
+   command line the same code is available (it also embeds the 天翼云 boot logo
+   as the Rockchip RSCE "second" stage from `/boot/zte-logo.bmp.gz`, which
+   U-Boot needs to display the splash):
+
+   ```bash
+   cd config/boards/zte-w600e5g/host
+   ./build.sh
+   ./zte-w600e5g-flasher --build-bootimg /path/from-usb/boot /tmp/boot_a_armbian.img
+   ```
+
+   Legacy manual `mkbootimg` equivalent (no logo unless you also pass
+   `--second <RSCE resource>`):
+
    ```bash
    # run on host; adjust paths to where you copied the USB/TF /boot files
    K=/home/oem/myopenwrt/build/cache/sources/linux-kernel-worktree/6.1__rk35xx__arm64
@@ -253,6 +277,42 @@ and only touch `/dev/mmcblk0p20` (`userdata`) and `/dev/mmcblk0p11` (`boot_a`).
    (`dd bs=4M conv=fsync`); vendor U-Boot/trust/GPT were never modified.  Do not
    touch `uboot_a/b`, `trust_a/b`, `vbmeta_a/b`, `boot_b`, GPT, or p19.
 
+## Host-side split-step GUI flasher (pure C / X11, dynamic build)
+
+`host/zte-w600e5g-flasher` is a pure C + Xlib/Xft Linux desktop GUI (resizable,
+minimum 780×560, defaults to the current screen size) that separates flashing
+into explicit safe steps:
+
+1. `写入并准备 U 盘/TF 卡` (write image + inject) or `仅准备已刷好的卡` (inject
+   into an already-written card without rewriting): builds the eMMC `boot_a`
+   (Android boot v2, raw gzip initrd + DTB, byte-identical to
+   `scripts/mkbootimg`), injects a card-only serial agent and removes any old
+   auto-install artifacts.  Does not touch eMMC.
+2. `一键引导到 U 盘启动`: TTL `Ctrl+C` -> U-Boot `=>` -> `usb reset/storage/
+   fatload/booti`; only boots the card and waits for the agent's
+   `ZTE_AGENT_READY`.  Does not write card or eMMC.
+3. `写入笔记本 eMMC`: separate button with its own confirmation; sends a magic
+   token over TTL to the running card agent.  The agent backs up eMMC `boot_a`,
+   copies rootfs to `/dev/mmcblk0p20`, resizes, writes/verifies
+   `/dev/mmcblk0p11`, cleans its own service/mask before copying, and reboots
+   to eMMC.  GUI watches serial for `root=/dev/mmcblk0p20`.
+
+Build (no static linking; compile on the target distro for compatibility):
+
+```bash
+cd config/boards/zte-w600e5g/host
+./build.sh
+sudo ./zte-w600e5g-flasher
+```
+
+`build.sh` checks `gcc`/`make`/`pkg-config` and the X11/Xft/fontconfig
+development packages, installs missing dependencies via apt (Mint 20/21/22,
+Deepin 20.x, Ubuntu/Debian), dnf/yum or pacman, checks Chinese fonts, and
+builds dynamically; `./build.sh --check` only checks dependencies.  See
+`host/README.md` for details, safety checks and the serial-agent note (agent
+owns ttyS2 on the prepared card so do first-boot setup on the laptop screen;
+the agent never flashes eMMC until the button is clicked).
+
 ## Hardware notes (from vendor device tree + board probing)
 
 - SoC RK3568, 2GB LPDDR4, 32GB eMMC (GPT, Android A/B layout; 16 partitions backed up)
@@ -286,19 +346,34 @@ and only touch `/dev/mmcblk0p20` (`userdata`) and `/dev/mmcblk0p11` (`boot_a`).
   Downside: no EDID/native mode negotiation/hotplug; HDMI connector is always
   reported connected.  Directly setting a lower *physical* mode on the eDP
   panel (e.g. 1280x800) black-screens — only the scaling method works on eDP.
-- Audio: RK817/RK809 codec (card0 rockchip-rk809) with external speaker
-  amplifier on GPIO3_PC3. DTS must keep `use-ext-amplifier`,
+- Audio: RK817/RK809 codec (card0, `rockchip,card-name = "ZTE-SPEAKER"`) with
+  external speaker amplifier on GPIO3_PC3. DTS must keep `use-ext-amplifier`,
   `spk-ctl-gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_HIGH>`, `hp-volume = <10>`,
-  `spk-volume = <3>`. `rootfs/usr/local/bin/zte-audio-config.sh` (XDG autostart)
-  sets ALSA Playback Path=SPK, Speaker Switch on, Headphone Switch off, DAC
-  Playback Volume=250,250 (max writable; 255 returns EINVAL), HP Output Gain=3
-  (+9 dB, drives the external amp in SPK path) and PulseAudio default sink to
-  `alsa_output.platform-rk809-sound.stereo-fallback` (PulseAudio otherwise
-  defaults to the unconnected SPDIF card); the script also resolves the rk809
-  ALSA card by name (`aplay -l`) because enabling the PDM mic card changes card
-  numbering. Verified with 440Hz tone and playback of a microphone recording
-  through the internal speakers; DAC 220->250 and HP Output Gain 0->3 gave the
-  needed loudness (user confirmed). Headphone jack auto-switch is not implemented.
+  `spk-volume = <3>`. The EVB1 `hp-det-gpio` (GPIO3_PC2) is NOT wired as a
+  headphone jack on this laptop and idles low; it made ASoC report
+  `Headphone Jack=on` permanently, so PulseAudio marked `analog-output-speaker`
+  as "not available" (and active port Headphones) and even refused
+  `set-default-sink` to the internal card. `&rk809_sound` therefore deletes
+  `hp-det-gpio`/pinctrl (like the product vendor DTS); both Speaker and
+  Headphones ports are then selectable and Speakers is the default port.
+  `rootfs/etc/udev/rules.d/91-zte-sound-names.rules` overrides
+  `SOUND_FORM_FACTOR` (after 78-sound-card.rules) while matching the stable
+  parent `rk809-sound`/`hdmi-sound` platform names, so PulseAudio shows
+  `ZTE-SPEAKER` and `ZTE-HDMI-TV` instead of identical "Built-in Audio Stereo"
+  entries (card-name on `&hdmi_sound` is `"ZTE-HDMI-TV"`); the unconnected
+  `spdif-sound` node is disabled to remove the stray SPDIF sink.
+  `rootfs/usr/local/bin/zte-audio-config.sh` (XDG autostart) sets ALSA
+  Playback Path=SPK, Speaker Switch on, Headphone Switch off, DAC Playback
+  Volume=250,250 (max writable; 255 returns EINVAL), HP Output Gain=3 (+9 dB,
+  drives the external amp in SPK path), selects the Speaker port, and chooses
+  the internal sink on first boot (honoring a saved HDMI choice afterwards).
+  `rootfs/usr/local/bin/zte-audio-toggle.sh` + menu entry "切换音频输出"
+  toggles between HDMI and internal speaker in one click. HDMI cable
+  insertion cannot auto-switch audio: this board has no HDMI HPD/EDID (see
+  display note above), so the SoC cannot tell when a TV is plugged in.
+  Verified with 440Hz tone and playback of a microphone recording through the
+  internal speakers; DAC 220->250 and HP Output Gain 0->3 gave the needed
+  loudness (user confirmed).
 - Built-in microphone: PDM mic array, not the RK817 analog input. DTS enables
   `&pdm`, `&pdmics`, `&pdm_mic_array`, with
   `&pdm { pinctrl-0 = <&pdmm0_clk &pdmm0_clk1 &pdmm0_sdi1>;
@@ -358,7 +433,9 @@ and only touch `/dev/mmcblk0p20` (`userdata`) and `/dev/mmcblk0p11` (`boot_a`).
   `xfce4-appfinder --collapsed`, F9 battery notification from sbs-0-000b,
   F10 calls `zte-hdmi-toggle.sh` (extend vs mirror; state in
   ~/.cache/zte-hotkeys/display-mode), F11 xfce4-settings-manager, F12
-  `zte-screenshot.sh` (saves ~/Pictures/Screenshot_*.png + notification), 579
+  `zte-screenshot.sh` (saves into the user's XDG pictures directory, preferring
+  an existing localized `~/图片` on Chinese systems then `~/Pictures`, as
+  Screenshot_*.png + notification), 579
   `zte-screen-toggle.sh` (eDP bl_power 0/4, keeps HDMI), 577 PulseAudio source
   mute toggle. Verified live: direct F2 reaches apps as F2 (file rename),
   Fn+F2 logs `fn F2/mute raw=60` and mutes, typing/touchpad unaffected; uinput

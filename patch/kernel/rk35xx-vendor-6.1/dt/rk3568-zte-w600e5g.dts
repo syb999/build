@@ -16,6 +16,15 @@
 	model = "Rockchip RK3568 EVB1 DDR4 V10 Board";
 	compatible = "rockchip,rk3568-evb1-ddr4-v10", "rockchip,rk3568";
 
+	/* Minimal node verified on the W600E5G: vendor U-Boot's
+	 * get_lvds_screen_info() reads zte_hwversion from this node, then
+	 * board_late_init prints "zte v2 v3 v5 need set edp voltage" and
+	 * configures the eDP PHY voltage. */
+	adc-version {
+		compatible = "adc-version";
+		zte_hwversion = "V2";
+	};
+
 	vcc3v3_lcd_edp: regulator-vcc3v3-lcd-edp {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc3v3_lcd_edp";
@@ -121,6 +130,28 @@
 	spk-ctl-gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_HIGH>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2s1m0_mclk &spk_ctl_zte>;
+};
+
+/* The laptop has no usable headphone-detect GPIO: the EVB1 hp-det pin
+ * (GPIO3_PC2) is pulled low and made the kernel report "Headphone Jack=on"
+ * permanently.  PulseAudio therefore marked analog-output-speaker as
+ * "not available" (and active port Headphones) even though the mixer path
+ * was driving the internal speaker amplifier.  Product vendor DTS uses
+ * simple-audio-card without jack detection; drop hp-det here as well.
+ * Also give the two used cards distinct names so PulseAudio lists
+ * "ZTE-SPEAKER" and "ZTE-HDMI-TV" instead of three identical
+ * "Built-in Audio Stereo" entries. */
+&rk809_sound {
+	rockchip,card-name = "ZTE-SPEAKER";
+	/delete-property/ hp-det-gpio;
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-names;
+};
+
+/* SPDIF has no physical connector on this laptop; keep it out of the
+ * PulseAudio output list to avoid confusion. */
+&{/spdif-sound} {
+	status = "disabled";
 };
 
 /* Built-in microphone is the PDM mic array (product dtb: pdm-mic-array okay,
@@ -234,6 +265,19 @@
 
 &edp_phy {
 	status = "okay";
+	/* The vendor U-Boot eDP PHY driver ("rockchip_edp_phy") needs the
+	 * classic vendor node layout: a 'reg' (otherwise probe returns early),
+	 * pclk + apb reset, and the edp_phy_set_v2_v3_v5 flag.  Without these
+	 * it never prints "zte v2 v3 v5 need set edp voltage", the panel power
+	 * voltage is not programmed, AUX CH fails ("failed to get edid") and
+	 * U-Boot cannot display logo.bmp.  The kernel driver uses the parent
+	 * syscon regmap and ignores these extra U-Boot compatibility props. */
+	reg = <0x0 0xfdcb0000 0x0 0x8000>;
+	clocks = <&pmucru 0x29>, <&cru 0x192>;
+	clock-names = "refclk", "pclk";
+	resets = <&cru 0x1d6>;
+	reset-names = "apb";
+	edp_phy_set_v2_v3_v5;
 };
 
 &edp_in_vp0 {
@@ -391,7 +435,10 @@
 };
 &hdmi_in_vp0 { status = "okay"; };
 &hdmi_in_vp1 { status = "disabled"; };
-&hdmi_sound { status = "okay"; };
+&hdmi_sound {
+	status = "okay";
+	rockchip,card-name = "ZTE-HDMI-TV";
+};
 &route_hdmi {
 	status = "okay";
 	connect = <&vp0_out_hdmi>;
