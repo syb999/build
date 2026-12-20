@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# One-click dependency check + dynamic build for the ZTE W600E5G host GUI.
+# One-click dependency check + build for the ZTE W600E5G host GUI.
+# Default is dynamic; pass --static for a fully static binary for cross-distro use.
 # Compatible with Linux Mint 20/21/22, Deepin 20.x, Ubuntu/Debian, Fedora, Arch.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
 CHECK_ONLY=0
-if [ "${1:-}" = "--check" ]; then
-    CHECK_ONLY=1
-fi
+STATIC_BUILD=0
+for arg in "$@"; do
+    case "$arg" in
+        --check) CHECK_ONLY=1 ;;
+        --static) STATIC_BUILD=1 ;;
+        -h|--help)
+            printf '用法: %s [--check] [--static]\n' "$0"
+            exit 0
+            ;;
+        *) printf '错误: 未知参数 %s\n' "$arg" >&2; exit 2 ;;
+    esac
+done
 
 say() { printf '%s\n' "$*"; }
 die() { printf '错误: %s\n' "$*" >&2; exit 1; }
@@ -198,14 +208,26 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-# ---- Step 4: dynamic build (no -static) -------------------------------------
-say "开始动态编译（不静态链接）..."
-make clean
-make
-[ -x ./zte-w600e5g-flasher ] || die "编译失败，未生成 zte-w600e5g-flasher"
-if ldd ./zte-w600e5g-flasher 2>/dev/null | grep -q "not a dynamic executable"; then
-    die "检测到静态可执行文件，但本程序按需求应为动态链接"
+# ---- Step 4: build ----------------------------------------------------------
+if [ "$STATIC_BUILD" -eq 1 ]; then
+    say "开始静态编译（-static，含 X11/Xft/fontconfig/zlib）..."
+    make clean
+    make STATIC=1
+    [ -x ./zte-w600e5g-flasher ] || die "静态编译失败，未生成 zte-w600e5g-flasher"
+    if readelf -l ./zte-w600e5g-flasher 2>/dev/null | grep -q 'INTERP'; then
+        die "静态编译结果仍有 ELF 解释器（动态可执行文件），请检查 -static 以及 *.a 静态库是否齐全"
+    fi
+    say "静态编译成功: $(pwd)/zte-w600e5g-flasher (不依赖目标系统 glibc/X11/Xft/zlib 动态库)"
+    say "运行方式: sudo $(pwd)/zte-w600e5g-flasher"
+else
+    say "开始动态编译（不静态链接）..."
+    make clean
+    make
+    [ -x ./zte-w600e5g-flasher ] || die "编译失败，未生成 zte-w600e5g-flasher"
+    if ! readelf -l ./zte-w600e5g-flasher 2>/dev/null | grep -q 'INTERP'; then
+        die "检测到静态可执行文件，但当前为动态编译模式（需要静态包请加 --static）"
+    fi
+    say "编译成功: $(pwd)/zte-w600e5g-flasher"
+    say "运行方式: sudo $(pwd)/zte-w600e5g-flasher"
+    say "注意: 动态版本在目标系统上编译即可兼容该系统（Mint 20/21/22、Deepin 20.x 等）；跨发行版分发请用 ./build.sh --static"
 fi
-say "编译成功: $(pwd)/zte-w600e5g-flasher"
-say "运行方式: sudo $(pwd)/zte-w600e5g-flasher"
-say "注意: 在目标系统上编译即可兼容该系统（Mint 20/21/22、Deepin 20.x 等）"

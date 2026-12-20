@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=摄像头电源开关
+Name[en]=Camera Power Switch
+Comment=开启或关闭内置 USB 摄像头的供电
+Comment[en]=Turn built-in USB webcam power on or off
+Exec=/usr/local/bin/zte-camera-switch
+Icon=camera-web
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=camera;webcam;摄像头;
+StartupNotify=true
+StartupWMClass=zte-camera-switch

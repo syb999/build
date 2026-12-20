@@ -1,0 +1,87 @@
+#!/bin/bash
+# ZTE W600E5G built-in USB webcam power control.
+# GPIO3_PA2 (vendor gpio-cameraen) is exposed as LED "camera_power".
+set -euo pipefail
+
+LED=/sys/class/leds/camera_power
+BR="$LED/brightness"
+
+usage() {
+    echo "用法: $(basename "$0") on|off|toggle|status"
+    echo "  on      给内置摄像头供电（USB 相机重新枚举）"
+    echo "  off     断开内置摄像头供电"
+    echo "  toggle  切换供电状态"
+    echo "  status  显示当前供电状态"
+}
+
+if [ ! -e "$BR" ]; then
+    echo "错误: 找不到 $BR（内核 DTB 未启用 camera_power LED）" >&2
+    exit 1
+fi
+
+get_state() {
+    if [ "$(cat "$BR" 2>/dev/null || echo 0)" = "0" ]; then
+        echo off
+    else
+        echo on
+    fi
+}
+
+write_state() {
+    local val="$1"
+    if [ -w "$BR" ]; then
+        echo "$val" > "$BR"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo sh -c "echo $val > '$BR'"
+    else
+        echo "错误: 没有 $BR 写权限（可用 root 或把用户加入 video 组）" >&2
+        exit 1
+    fi
+}
+
+case "${1:-status}" in
+    on)
+        write_state 1
+        sleep 1
+        echo "摄像头供电: on"
+        if command -v lsusb >/dev/null 2>&1; then
+            lsusb -d 30c9:003d 2>/dev/null || echo "提示: USB 摄像头尚未重新枚举，稍等 1-2 秒"
+        fi
+        ;;
+    off)
+        write_state 0
+        echo "摄像头供电: off"
+        ;;
+    toggle)
+        if [ "$(get_state)" = on ]; then
+            write_state 0
+            echo "摄像头供电: off"
+        else
+            write_state 1
+            sleep 1
+            echo "摄像头供电: on"
+            if command -v lsusb >/dev/null 2>&1; then
+                lsusb -d 30c9:003d 2>/dev/null || echo "提示: USB 摄像头尚未重新枚举，稍等 1-2 秒"
+            fi
+        fi
+        ;;
+    status)
+        echo -n "摄像头供电: $(get_state)"
+        if command -v lsusb >/dev/null 2>&1; then
+            if lsusb -d 30c9:003d >/dev/null 2>&1; then
+                echo " (USB 30c9:003d 已枚举)"
+            else
+                echo " (USB 30c9:003d 未枚举)"
+            fi
+        else
+            echo
+        fi
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

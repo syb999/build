@@ -1,0 +1,4 @@
+# Allow the desktop user (video group) to control built-in camera power.
+# Force the camera off at every boot (each LED add event), then grant write
+# access so the GUI/CLI switch can turn it on when needed.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="camera_power", ATTR{brightness}="0", RUN+="/bin/chgrp video /sys/class/leds/camera_power/brightness", RUN+="/bin/chmod 0664 /sys/class/leds/camera_power/brightness"

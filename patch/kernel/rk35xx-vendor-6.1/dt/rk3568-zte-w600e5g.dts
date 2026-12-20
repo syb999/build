@@ -175,14 +175,10 @@
 };
 
 /* Built-in USB webcam (Luxvisions HD WebCam 30c9:003d) is powered by
- * GPIO3_PA2 (vendor zte-gpio-ctl gpio-cameraen). Keep it enabled. */
+ * GPIO3_PA2 (vendor zte-gpio-ctl gpio-cameraen).  Expose it as a gpio-led
+ * "camera_power" (default off) instead of a permanent gpio-hog so userspace
+ * can switch camera power with /sys/class/leds/camera_power/brightness. */
 &gpio3 {
-	camera_pwr_hog: camera-pwr-hog {
-		gpio-hog;
-		gpios = <RK_PA2 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "camera-power";
-	};
 	/* Vendor zte-gpio-ctl gpio-pwmenable: GPIO3_PB1 enables the eDP
 	 * backlight PWM/boost supply. Without it the panel stays black even
 	 * though pwm-backlight, PD3/PD4 and vcc3v3_lcd_edp all report enabled. */
@@ -380,6 +376,11 @@
 			rockchip,pins = <3 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 
+		/* Built-in USB webcam power enable (vendor gpio-cameraen). */
+		zte_camera_pwr: camera-pwr-zte {
+			rockchip,pins = <3 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
 		/* Vendor gpio-leds pinmux (vendor DTB "leds" pinctrl group). */
 		leds_gpio: leds-gpio {
 			rockchip,pins =
@@ -467,8 +468,18 @@
  * battery/power/mic LEDs. */
 &leds {
 	pinctrl-names = "default";
-	pinctrl-0 = <&leds_gpio>;
+	pinctrl-0 = <&leds_gpio &zte_camera_pwr>;
 	/delete-node/ work;
+
+	/* Software-controlled power enable for the built-in USB webcam
+	 * (GPIO3_PA2, active high).  Default off on every boot; write 1/0 to
+	 * /sys/class/leds/camera_power/brightness to power it on/off. */
+	camera-power-led {
+		gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_HIGH>;
+		label = "camera_power";
+		default-state = "off";
+		retain-state-suspended;
+	};
 
 	red-led {
 		gpios = <&gpio1 RK_PD5 GPIO_ACTIVE_HIGH>;

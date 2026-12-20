@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox first-run profile init
+Comment=Create the default Firefox profile headlessly on first login
+Exec=/usr/local/bin/zte-firefox-firstrun-init.sh
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=XFCE;

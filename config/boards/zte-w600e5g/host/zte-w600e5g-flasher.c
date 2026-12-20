@@ -100,7 +100,8 @@ typedef enum {
     OP_PREPARE,     /* prepare already-written card */
     OP_TTL_BOOT,    /* boot card over TTL only */
     OP_EMMC,        /* trigger agent to flash eMMC */
-    OP_LOGO         /* trigger agent to update only eMMC logo partition */
+    OP_LOGO,        /* trigger agent to update only eMMC logo partition */
+    OP_EMMC_MERGE   /* backup GPT, merge p19+p20 into p20, then flash eMMC */
 } Op;
 
 enum { PICKER_IMAGE = 0, PICKER_LOGO = 1 };
@@ -254,6 +255,7 @@ static const char *op_short_name(Op op)
     case OP_TTL_BOOT: return "一键引导到 U 盘启动";
     case OP_EMMC: return "写入笔记本 eMMC";
     case OP_LOGO: return "仅更新开机 Logo";
+    case OP_EMMC_MERGE: return "合并 p19+p20 并写入 eMMC";
     default: return "操作";
     }
 }
@@ -271,6 +273,8 @@ static const char *op_fail_hint(Op op)
         return "排查：笔记本是否仍运行从 U盘/TF 启动的系统并显示“串口代理：就绪”；TTL 是否仍连接；本步骤只用 TTL 串口通信，不需要网络/WiFi；写入期间不要断电或拔卡；日志见 /tmp/zte-w600e5g-flasher.log";
     case OP_LOGO:
         return "排查：笔记本是否已运行从 U盘/TF 启动的系统并显示“串口代理：就绪”；卡是否已用新版第2步准备并放入了自定义 Logo（卡内 /root/recovery/logo_custom.bmp）；TTL 是否连接；日志见 /tmp/zte-w600e5g-flasher.log";
+    case OP_EMMC_MERGE:
+        return "排查：笔记本是否仍运行从 U盘/TF 启动的系统并显示“串口代理：就绪”；卡内系统是否有 sgdisk；TTL 是否连接；合并 GPT 前卡内有原 GPT 备份 /root/recovery/emmc_gpt_before_merge.bin；写入期间不要断电或拔卡；日志见 /tmp/zte-w600e5g-flasher.log";
     default:
         return "详细日志见 /tmp/zte-w600e5g-flasher.log";
     }
@@ -285,7 +289,9 @@ static const char *op_ok_next(Op op)
     case OP_TTL_BOOT:
         return "U盘系统已启动，卡内串口代理就绪。建议先在 U盘系统里验证硬件/设置；准备好后再点“4. 写入笔记本 eMMC”。\n\n若屏幕显示“w600e5g login:”：这是 Armbian 首次启动登录，用户名 root，默认密码 1234（不是本程序设置的）。登录后会进入 Armbian 首次配置，按提示修改 root 密码并创建普通用户；完成后会启动图形桌面。";
     case OP_EMMC:
-        return "写入了 /dev/mmcblk0p11 (boot_a) 和 /dev/mmcblk0p20 (userdata)；如选择了自定义开机 Logo，还写入了 /dev/mmcblk0p17 (logo 分区，原分区已备份到卡内 /root/recovery/bk_logo_prev.img)。原厂 GPT/U-Boot/trust/vbmeta/boot_b/p19 未修改。请断电，拔出 U盘/TF 卡和 TTL，再正常开机进入 eMMC 系统。";
+        return "写入了 /dev/mmcblk0p11 (boot_a) 和 /dev/mmcblk0p20 (userdata)。如果写入前 p19 仍存在，代理已自动把原 GPT 备份到卡内 /root/recovery/emmc_gpt_before_merge.bin，并将 p19 (5GiB) + p20 (21.6GiB) 合并为一个 26.6GiB 的 p20 后再复制 rootfs、resize2fs 扩展；如果 p19 原本已合并则直接重装。原 boot_a 备份在 /root/recovery/bk_boot_a_prev.img；如选了自定义开机 Logo 还写入了 p17（原分区备份 /root/recovery/bk_logo_prev.img）。uboot_a/b、trust、vbmeta、misc 未修改。请断电，拔出 U盘/TF 卡和 TTL，再正常开机；进入后可用 df -h / 确认根分区约 26G。";
+    case OP_EMMC_MERGE:
+        return "已把原 p19 (super/5GiB) 与 p20 (21.6GiB) 合并为一个 26.6GiB 的 p20 (userdata)，并把 rootfs 复制、resize2fs 扩展到整个新 p20；同时写入 p11 boot_a（如选了自定义 Logo 还写 p17）。原 GPT 备份在卡内 /root/recovery/emmc_gpt_before_merge.bin，原 boot_a 备份在 /root/recovery/bk_boot_a_prev.img。uboot_a/b、trust、vbmeta、misc 未修改。请断电，拔出 U盘/TF 卡和 TTL，再正常开机进入 eMMC 系统；进入后可用 df -h / 确认根分区约 26G。";
     case OP_LOGO:
         return "只更新了 eMMC 的 logo 分区 (/dev/mmcblk0p17)，没有修改 boot_a 或 rootfs 分区；原 logo 分区已备份到卡内 /root/recovery/bk_logo_prev.img。请重启笔记本（或断电后再开机）查看新的开机 Logo。";
     default:
@@ -345,6 +351,7 @@ static void done_worker(AppState *st, const char *fmt, ...)
     snprintf(body, sizeof(body), "%s\n\n%s", buf, op_ok_next(op));
     char title[160];
     if (op == OP_EMMC) snprintf(title, sizeof(title), "成功：写入笔记本 eMMC 完成");
+    else if (op == OP_EMMC_MERGE) snprintf(title, sizeof(title), "成功：合并 p19+p20 并写入 eMMC 完成");
     else if (op == OP_TTL_BOOT) snprintf(title, sizeof(title), "成功：U 盘系统已启动");
     else if (op == OP_WRITE) snprintf(title, sizeof(title), "成功：U 盘/TF 卡写入并准备完成");
     else if (op == OP_PREPARE) snprintf(title, sizeof(title), "成功：U 盘/TF 卡准备完成");
@@ -956,7 +963,7 @@ static const char *AGENT_SCRIPT =
     "    P11_SZ=$(blockdev --getsize64 \"$BOOT\" 2>/dev/null)\n"
     "    [ -n \"$SRC_SZ\" ] && [ -n \"$DST_SZ\" ] && [ -n \"$P11_SZ\" ] || { echo \"blockdev-failed\"; return 1; }\n"
     "    [ \"$P11_SZ\" -ge 167772160 ] || { echo \"boot-a-partition-too-small\"; return 1; }\n"
-    "    [ \"$DST_SZ\" -ge \"$SRC_SZ\" ] || { echo \"p20-smaller-than-rootfs\"; return 1; }\n"
+    "    if [ \"$MERGE\" != 1 ]; then [ \"$DST_SZ\" -ge \"$SRC_SZ\" ] || { echo \"p20-smaller-than-rootfs\"; return 1; }; fi\n"
     "    FREE_KB=$(df -Pk / 2>/dev/null | awk 'NR==2{print $4}')\n"
     "    [ -n \"$FREE_KB\" ] || { echo \"not-enough-free-space-for-backup\"; return 1; }\n"
     "    [ \"$FREE_KB\" -ge 307200 ] || { echo \"not-enough-free-space-for-backup\"; return 1; }\n"
@@ -1003,10 +1010,45 @@ static const char *AGENT_SCRIPT =
     "        say \"ZTE_LOGO_ONLY_OK logo=$WANT_LOGO\"\n"
     "        sync\n"
     "        ;;\n"
-    "      *ZTE_FLASH_EMMC_NOW*)\n"
+    "      *ZTE_FLASH_EMMC_NOW*|*ZTE_MERGE_EMMC_NOW*)\n"
+    "        MERGE=1\n"
     "        R=$(precheck 2>/dev/null)\n"
     "        if [ \"${R%% *}\" != \"OK\" ]; then say \"ZTE_EMMC_INSTALL_FAIL precheck-${R:-unknown}\"; exit 1; fi\n"
     "        say \"ZTE_AGENT_ACK bootimg=$BOOTIMG precheck=$R\"\n"
+    "        if [ \"$MERGE\" = 1 ]; then\n"
+    "            DST_NOW=$(blockdev --getsize64 \"$DST\" 2>/dev/null)\n"
+    "            if [ \"$DST_NOW\" = 28564226048 ]; then\n"
+    "                say \"ZTE_EMMC_INSTALL_STEP merge_gpt_already\"\n"
+    "            elif [ -b /dev/mmcblk0p19 ]; then\n"
+    "                P19_START=$(cat /sys/class/block/mmcblk0p19/start 2>/dev/null)\n"
+    "                P19_SECT=$(cat /sys/class/block/mmcblk0p19/size 2>/dev/null)\n"
+    "                P20_START=$(cat /sys/class/block/mmcblk0p20/start 2>/dev/null)\n"
+    "                P20_SECT=$(cat /sys/class/block/mmcblk0p20/size 2>/dev/null)\n"
+    "                if [ \"$P19_START\" != 4831232 ] || [ \"$P19_SECT\" != 10493952 ] || [ \"$P20_START\" != 15325184 ] || [ \"$P20_SECT\" != 45295552 ]; then say \"ZTE_EMMC_INSTALL_FAIL merge-layout-mismatch\"; exit 1; fi\n"
+    "                if findmnt -rn /dev/mmcblk0p19 >/dev/null 2>&1 || findmnt -rn /dev/mmcblk0p20 >/dev/null 2>&1; then say \"ZTE_EMMC_INSTALL_FAIL merge-partition-mounted\"; exit 1; fi\n"
+    "                command -v sgdisk >/dev/null 2>&1 || { say \"ZTE_EMMC_INSTALL_FAIL merge-missing-sgdisk\"; exit 1; }\n"
+    "                say \"ZTE_EMMC_INSTALL_STEP backup_gpt\"\n"
+    "                sgdisk --backup=/root/recovery/emmc_gpt_before_merge.bin /dev/mmcblk0 >>\"$LOG\" 2>&1 || { say \"ZTE_EMMC_INSTALL_FAIL merge-backup-failed\"; exit 1; }\n"
+    "                [ -s /root/recovery/emmc_gpt_before_merge.bin ] || { say \"ZTE_EMMC_INSTALL_FAIL merge-backup-failed\"; exit 1; }\n"
+    "                sgdisk --print /dev/mmcblk0 > /root/recovery/emmc_gpt_before_merge.txt 2>>\"$LOG\" || true\n"
+    "                say \"ZTE_EMMC_INSTALL_STEP merge_gpt\"\n"
+    "                sgdisk --delete=19 --delete=20 --new=20:4831232:60620735 --typecode=20:8300 --change-name=20:userdata --partition-guid=20:365f0000-0000-424e-8000-347f00002ef2 /dev/mmcblk0 >>\"$LOG\" 2>&1 || { say \"ZTE_EMMC_INSTALL_FAIL merge-sgdisk-failed\"; exit 1; }\n"
+    "                sync\n"
+    "                blockdev --rereadpt /dev/mmcblk0 >>\"$LOG\" 2>&1 || true\n"
+    "                command -v partprobe >/dev/null 2>&1 && partprobe /dev/mmcblk0 >>\"$LOG\" 2>&1 || true\n"
+    "                i=0\n"
+    "                while [ \"$i\" -lt 10 ]; do\n"
+    "                    DST_NOW=$(blockdev --getsize64 \"$DST\" 2>/dev/null)\n"
+    "                    [ \"$DST_NOW\" = 28564226048 ] && break\n"
+    "                    sleep 1; i=$((i+1))\n"
+    "                done\n"
+    "                [ \"$DST_NOW\" = 28564226048 ] || { say \"ZTE_EMMC_INSTALL_FAIL merge-reread-failed\"; exit 1; }\n"
+    "            else\n"
+    "                say \"ZTE_EMMC_INSTALL_FAIL merge-layout-mismatch\"; exit 1\n"
+    "            fi\n"
+    "            R=$(precheck 2>/dev/null)\n"
+    "            [ \"${R%% *}\" = \"OK\" ] || { say \"ZTE_EMMC_INSTALL_FAIL post-merge-${R:-unknown}\"; exit 1; }\n"
+    "        fi\n"
     "        say \"ZTE_AUTO_INSTALL: start root=$SRC\"\n"
     "        rm -f /etc/systemd/system/serial-getty@ttyS2.service\n"
     "        rm -f /etc/systemd/system/multi-user.target.wants/zte-serial-agent.service\n"
@@ -2438,6 +2480,20 @@ static const char *emmc_fail_hint(const char *msg)
     if (!msg) return "检查 /tmp/zte-w600e5g-flasher.log";
     if (strstr(msg, "precheck-root-on-emmc"))
         return "笔记本当前系统运行在 eMMC 上，不是从 U 盘/TF 启动；已拒绝写入，eMMC 未被修改。";
+    if (strstr(msg, "merge-layout-mismatch"))
+        return "eMMC 的 p19/p20 布局与本工具预期不一致（不是标准 5G super + 21.6G p20，也不是已合并的 26.6G p20）；没有修改 GPT，也没有写 rootfs/boot_a。请核对 GPT，必要时用原 GPT 备份恢复后再试。";
+    if (strstr(msg, "merge-partition-mounted"))
+        return "eMMC 的 p19 或 p20 正在被挂载，无法安全合并；已拒绝写入，未修改 GPT/rootfs。请先卸载后再试。";
+    if (strstr(msg, "merge-missing-sgdisk"))
+        return "卡内系统缺少 sgdisk 工具，无法合并 GPT；未修改 GPT/rootfs/boot_a。请重新准备一张带 gdisk 的卡（Armbian 镜像一般已包含）再试。";
+    if (strstr(msg, "merge-backup-failed"))
+        return "备份 eMMC 原 GPT 失败；未修改 GPT/rootfs/boot_a。请检查卡内 /root/recovery 写权限和剩余空间后重试。";
+    if (strstr(msg, "merge-sgdisk-failed"))
+        return "写入合并 GPT 失败；原 GPT 备份在卡内 /root/recovery/emmc_gpt_before_merge.bin，未写 rootfs/boot_a。请在卡系统里执行 sgdisk --load-backup=/root/recovery/emmc_gpt_before_merge.bin /dev/mmcblk0 恢复原分区表后重试。";
+    if (strstr(msg, "merge-reread-failed"))
+        return "GPT 已合并，但内核尚未刷新新的 p20 大小；未写 rootfs/boot_a。请断电重启进入 TF 卡系统后，改点“写入笔记本 eMMC”继续（代理会自动跳过 GPT 合并）。";
+    if (strstr(msg, "post-merge-"))
+        return "GPT 已合并，但合并后的预检未通过；未写 rootfs/boot_a。请断电重启进入 TF 卡系统，改点“写入笔记本 eMMC”继续排查/写入。";
     if (strstr(msg, "precheck-root-not-usb"))
         return "当前根文件系统不是 USB/TF 设备；已拒绝写入，eMMC 未被修改。";
     if (strstr(msg, "bad-logo-size") || strstr(msg, "logo-partition-too-small") ||
@@ -2528,11 +2584,17 @@ static int emmc_flash(AppState *st, const char *serial_path)
         return -1;
     }
     wlogf(st, "TTL: 预检通过: %.240s", ser.check_info);
-    set_agent(st, 1, "预检通过（可直接写入 eMMC）");
+    int is_merge_btn = 0;
+    state_lock(st);
+    is_merge_btn = (st->op == OP_EMMC_MERGE);
+    state_unlock(st);
+    set_agent(st, 1, "预检通过（写入时如 p19 存在会自动合并到 26.6GiB p20）");
     set_progress(st, 120);
-    set_status(st, "预检通过（卡/分区/空间正常），发送写入 eMMC 指令（boot_a + p20；如有自定义 Logo 还写 logo 分区 p17）...");
+    set_status(st, "预检通过（卡/分区/空间正常），发送写入 eMMC 指令（若 p19 存在，先备份 GPT 并自动合并 p19+p20，再写 boot_a + p20）...");
     char token[128];
-    snprintf(token, sizeof(token), "ZTE_FLASH_EMMC_NOW %ld", (long)time(NULL));
+    snprintf(token, sizeof(token), "%s %ld",
+             is_merge_btn ? "ZTE_MERGE_EMMC_NOW" : "ZTE_FLASH_EMMC_NOW",
+             (long)time(NULL));
     serial_send_line(&ser, token);
     int got_ack = 0;
     long long ack_start = now_ms();
@@ -2547,7 +2609,7 @@ static int emmc_flash(AppState *st, const char *serial_path)
     }
     if (!got_ack) {
         close(ser.fd);
-        fail_worker(st, "串口代理未确认写入指令");
+        fail_worker(st, "串口代理未确认写入指令（若卡片是旧版刷机工具准备的，请关机后重新执行第2步准备卡以升级卡内代理）");
         return -1;
     }
     wlogf(st, "代理已确认，开始备份和复制（约数分钟，请勿断电/拔卡）");
@@ -2571,7 +2633,16 @@ static int emmc_flash(AppState *st, const char *serial_path)
         if (ser.step_flag) {
             ser.step_flag = 0;
             wlogf(st, "自动安装阶段: %.100s", ser.step);
-            if (strcmp(ser.step, "backup_boot_a") == 0) {
+            if (strcmp(ser.step, "backup_gpt") == 0) {
+                set_progress(st, 200);
+                set_status(st, "备份 eMMC 原 GPT 到卡内 /root/recovery/emmc_gpt_before_merge.bin...");
+            } else if (strcmp(ser.step, "merge_gpt") == 0) {
+                set_progress(st, 230);
+                set_status(st, "合并 p19+p20 为新的 p20（26.6GiB），不修改 uboot/misc...");
+            } else if (strcmp(ser.step, "merge_gpt_already") == 0) {
+                set_progress(st, 230);
+                set_status(st, "检测到 p19/p20 已合并，跳过 GPT 修改，继续复制 rootfs...");
+            } else if (strcmp(ser.step, "backup_boot_a") == 0) {
                 set_progress(st, 250);
                 set_status(st, "备份 eMMC boot_a...");
             } else if (strcmp(ser.step, "backup_logo") == 0) {
@@ -2600,7 +2671,7 @@ static int emmc_flash(AppState *st, const char *serial_path)
         }
         if (ok_seen && ser.saw_emmc_cmdline) {
             close(ser.fd);
-            done_worker(st, "检测到 eMMC 启动命令行 root=/dev/mmcblk0p20，系统已从 eMMC 启动。");
+            done_worker(st, "检测到 eMMC 启动命令行 root=/dev/mmcblk0p20（写入时如 p19 存在已自动合并并扩展为 26.6GiB），系统已从 eMMC 启动。");
             return 0;
         }
         if (ok_seen && now_ms() - ok_time > 180000) {
@@ -2750,6 +2821,9 @@ static void *worker_run(void *vp)
     case OP_EMMC:
         emmc_flash(st, wa->serial);
         break;
+    case OP_EMMC_MERGE:
+        emmc_flash(st, wa->serial);
+        break;
     case OP_LOGO:
         op_logo_only(st, wa->serial);
         break;
@@ -2795,6 +2869,7 @@ typedef struct {
     int emmc_y, emmc_h;
     int emmc_btn_x, emmc_btn_y, emmc_btn_w, emmc_btn_h;
     int logo_only_x, logo_only_y, logo_only_w, logo_only_h;
+    int merge_x, merge_y, merge_w, merge_h;
     int prog_y;
     int status_y, step_y;
     int log_y, log_h;
@@ -2876,6 +2951,85 @@ static void draw_text(Gui *g, XftFont *font, XftColor *col, int x, int y, const 
 {
     if (!s || !*s) return;
     XftDrawStringUtf8(g->draw, col, font, x, y, (const FcChar8 *)s, (int)strlen(s));
+}
+
+static int text_width(Gui *g, XftFont *font, const char *s);
+
+static FcChar32 utf8_next_cp(const unsigned char **pp)
+{
+    const unsigned char *p = *pp;
+    FcChar32 cp;
+    int n;
+    if (*p < 0x80) {
+        cp = *p; n = 1;
+    } else if ((*p & 0xE0) == 0xC0 && p[1]) {
+        cp = ((FcChar32)(p[0] & 0x1F) << 6) | (FcChar32)(p[1] & 0x3F); n = 2;
+    } else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
+        cp = ((FcChar32)(p[0] & 0x0F) << 12) |
+             ((FcChar32)(p[1] & 0x3F) << 6) | (FcChar32)(p[2] & 0x3F); n = 3;
+    } else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) {
+        cp = ((FcChar32)(p[0] & 0x07) << 18) |
+             ((FcChar32)(p[1] & 0x3F) << 12) |
+             ((FcChar32)(p[2] & 0x3F) << 6) | (FcChar32)(p[3] & 0x3F); n = 4;
+    } else {
+        cp = 0xFFFD; n = 1;
+    }
+    *pp = p + n;
+    return cp;
+}
+
+/* Draw UTF-8 text with per-glyph fallback (e.g. monospace log font lacking CJK). */
+static void draw_text_fallback(Gui *g, XftFont *primary, XftFont *fallback,
+                               XftColor *col, int x, int y, const char *s)
+{
+    if (!s || !*s || !primary) return;
+    const unsigned char *p = (const unsigned char *)s;
+    char run[256];
+    size_t runlen = 0;
+    XftFont *runfont = NULL;
+    int cx = x;
+    while (*p) {
+        const unsigned char *start = p;
+        FcChar32 cp = utf8_next_cp(&p);
+        size_t n = (size_t)(p - start);
+        XftFont *f = primary;
+        /* Prefer the sans CJK fallback for all non-ASCII text in logs: a
+           monospace font chosen by bundled/static fontconfig may lack CJK or
+           map it poorly, which shows up as garbled Chinese in the log box. */
+        if (cp >= 0x80 && fallback && XftCharExists(g->dpy, fallback, cp))
+            f = fallback;
+        else if (!XftCharExists(g->dpy, primary, cp) &&
+                 fallback && XftCharExists(g->dpy, fallback, cp))
+            f = fallback;
+        if (f != runfont || runlen + n >= sizeof(run)) {
+            if (runlen > 0) {
+                run[runlen] = 0;
+                draw_text(g, runfont, col, cx, y, run);
+                cx += text_width(g, runfont, run);
+                runlen = 0;
+            }
+            runfont = f;
+        }
+        memcpy(run + runlen, start, n);
+        runlen += n;
+    }
+    if (runlen > 0) {
+        run[runlen] = 0;
+        draw_text(g, runfont, col, cx, y, run);
+    }
+}
+
+static void draw_text_fallback_clipped(Gui *g, XftFont *primary, XftFont *fallback,
+                                       XftColor *col, int x, int y, const char *s,
+                                       int cx, int cy, int cw, int ch)
+{
+    if (cw <= 0 || ch <= 0) return;
+    XRectangle r;
+    r.x = (short)cx; r.y = (short)cy;
+    r.width = (unsigned short)cw; r.height = (unsigned short)ch;
+    XftDrawSetClipRectangles(g->draw, 0, 0, &r, 1);
+    draw_text_fallback(g, primary, fallback, col, x, y, s);
+    XftDrawSetClip(g->draw, None);
 }
 
 static int text_width(Gui *g, XftFont *font, const char *s)
@@ -3016,14 +3170,18 @@ static void compute_layout(Gui *g, Layout *L)
 
     L->emmc_y = y;
     L->emmc_h = L->compact ? 72 : 82;
-    L->emmc_btn_w = L->compact ? 172 : 200;
+    L->emmc_btn_w = L->compact ? 150 : 190;
     L->emmc_btn_h = L->compact ? 38 : 42;
     L->emmc_btn_x = W - m - 16 - L->emmc_btn_w;
     L->emmc_btn_y = y + (L->compact ? 17 : 20);
     L->logo_only_h = L->emmc_btn_h;
-    L->logo_only_w = L->compact ? 110 : 130;
+    L->logo_only_w = L->compact ? 94 : 112;
     L->logo_only_x = L->emmc_btn_x - 8 - L->logo_only_w;
     L->logo_only_y = L->emmc_btn_y;
+    L->merge_h = L->emmc_btn_h;
+    L->merge_w = L->compact ? 128 : 152;
+    L->merge_x = L->logo_only_x - 8 - L->merge_w;
+    L->merge_y = L->emmc_btn_y;
 
     int py = y + L->emmc_h + (L->compact ? 8 : 10);
     L->prog_y = py;
@@ -3100,6 +3258,7 @@ static const char *op_name(Op op)
     case OP_TTL_BOOT: return "一键引导到 U 盘启动";
     case OP_EMMC: return "写入笔记本 eMMC";
     case OP_LOGO: return "仅更新开机 Logo";
+    case OP_EMMC_MERGE: return "合并 p19+p20 并写入 eMMC";
     default: return "";
     }
 }
@@ -3188,7 +3347,7 @@ static void draw_gui(Gui *g)
                           m + tw + 8, 10, W - (m + tw + 8) - 340, 22);
     } else {
         draw_text(g, g->f_small, &c_dim, m, 54,
-                  "纯 C / X11 · 写卡准备 → TTL 引导到 U 盘 → 单独确认后写入笔记本 eMMC（仅 boot_a + p20）");
+                  "纯 C / X11 · 写卡准备 → TTL 引导 → 写入 eMMC（自动合并 p19+p20）");
     }
     if (geteuid() == 0)
         draw_text(g, g->f_small, &c_good, W - 300, L.compact ? 20 : 30, "root 权限：已具备");
@@ -3275,11 +3434,13 @@ static void draw_gui(Gui *g)
              agent_msg[0] ? " - " : "", agent_msg);
     draw_text_clipped(g, g->f_small, agent_ready ? &c_good : &c_dim, m + 16,
                       L.emmc_y + (L.compact ? 38 : 46), amsg,
-                      m + 16, L.emmc_y + 26, L.logo_only_x - (m + 16) - 8, 20);
+                      m + 16, L.emmc_y + 26, L.merge_x - (m + 16) - 8, 20);
     draw_text_clipped(g, g->f_small, &c_dim, m + 16,
                       L.emmc_y + (L.compact ? 56 : 66),
-                      "只写 boot_a+p20；自定义 Logo 时写 p17；“仅更新 Logo”可快速只换开机图",
-                      m + 16, L.emmc_y + (L.compact ? 44 : 52), L.logo_only_x - (m + 16) - 8, 18);
+                      "“写入”会自动合并 p19+p20（若存在）；已合并则直接重装",
+                      m + 16, L.emmc_y + (L.compact ? 44 : 52), L.merge_x - (m + 16) - 8, 18);
+    draw_button(g, L.merge_x, L.merge_y, L.merge_w, L.merge_h,
+                "合并 p19+p20", 1, busy || dialog);
     draw_button(g, L.logo_only_x, L.logo_only_y, L.logo_only_w, L.logo_only_h,
                 "仅更新 Logo", 0, busy || dialog);
     draw_button(g, L.emmc_btn_x, L.emmc_btn_y, L.emmc_btn_w, L.emmc_btn_h,
@@ -3323,8 +3484,10 @@ static void draw_gui(Gui *g)
     xft_color(g, 0xcbd5e1, &c_log);
     int n = 0;
     for (int i = start; i < nlogs; i++, n++) {
-        draw_text_clipped(g, g->f_mono, &c_log, m + 10, L.log_y + 20 + n * lineh,
-                          logs[i], m + 4, L.log_y + 3, W - 2*m - 8, L.log_h - 6);
+        draw_text_fallback_clipped(g, g->f_mono, g->f_small, &c_log,
+                                   m + 10, L.log_y + 20 + n * lineh,
+                                   logs[i], m + 4, L.log_y + 3,
+                                   W - 2*m - 8, L.log_h - 6);
     }
     if (nlogs == 0) {
         draw_text_clipped(g, g->f_small, &c_dim, m + 10, L.log_y + 22,
@@ -3369,24 +3532,38 @@ static void draw_gui(Gui *g)
                      "  不修改 boot_a / p20 rootfs，不重启。\n"
                      "请确认笔记本仍在运行 U 盘系统，且卡内已用新版第2步放入自定义 Logo；不要断电或拔卡！");
         } else if (pending == OP_EMMC) {
-            title = "确认写入笔记本 eMMC？";
+            title = "确认写入笔记本 eMMC（自动合并 p19+p20）？";
             yes = "写入 eMMC";
             snprintf(msg, sizeof(msg),
                      "先通过 TTL 串口握手检测卡内代理（不是网络 ping，无需 WiFi），再写 eMMC：\n"
-                     "  /dev/mmcblk0p11 (boot_a) + /dev/mmcblk0p20 (userdata)\n"
+                     "  /dev/mmcblk0p11 (boot_a) + p20 (userdata)\n"
+                     "  · p19 存在且布局匹配：自动备份 GPT，把 p19+p20 合成 26.6GiB p20 再重装\n"
+                     "  · 已合并过：跳过 GPT 修改，直接重装 rootfs\n"
+                     "  · 布局异常：拒绝写入，不动 GPT/rootfs/boot_a\n"
                      "%s"
-                     "  自动备份原 boot_a；不动 GPT/U-Boot/trust/vbmeta/boot_b/p19。\n"
-                     "请确认 U 盘系统已启动；不要断电或拔卡！",
+                     "  自动备份原 boot_a；不改 uboot_a/b、trust、vbmeta、misc。\n"
+                     "请确认 U 盘/TF 卡系统已启动；不要断电或拔卡！",
                      logo[0] ?
-                     "  自定义 Logo 还会写 /dev/mmcblk0p17 (logo 分区)，\n"
+                     "  自定义 Logo 还会写 /dev/mmcblk0p17 (logo)，\n"
                      "  先把原 32MB logo 备份到卡内 /root/recovery/bk_logo_prev.img\n" :
                      "  未选自定义 Logo：不修改 logo 分区 p17\n");
+        } else if (pending == OP_EMMC_MERGE) {
+            title = "确认合并 p19+p20 并重装 eMMC？";
+            yes = "合并并写入";
+            snprintf(msg, sizeof(msg),
+                     "严重操作：会清空 eMMC 的 p19（Android super）并把 p19+p20 合并为一个 26.6GiB 的 p20，再重装 TF 卡 rootfs：\n"
+                     "  1) 备份原 GPT 到卡内 /root/recovery/emmc_gpt_before_merge.bin\n"
+                     "  2) 删除 p19/p20，新建 p20（起始 4831232，结束 60620735，名称 userdata）\n"
+                     "  3) 复制 TF rootfs 到新 p20，e2fsck + resize2fs 扩展到 26.6GiB\n"
+                     "  4) 写 boot_a；如选了自定义 Logo 还写 p17\n"
+                     "不修改 uboot_a/b、trust、vbmeta、misc。写 GPT/rootfs 时严禁断电或拔卡！\n"
+                     "请确认笔记本运行的是准备好的 TF 卡系统并已显示“串口代理：就绪”。");
         }
         draw_text(g, g->f_title, &c_text, mx + 26, my + 36, title);
         draw_wrapped(g, g->f_body, &c_text, mx + 26, my + 72, mw - 52,
                      L.compact ? 21 : 24, msg, 9);
         draw_button(g, L.modal_yes_x, L.modal_yes_y, L.modal_yes_w, L.modal_yes_h,
-                    yes, pending == OP_EMMC ? 2 : 1, 0);
+                    yes, (pending == OP_EMMC || pending == OP_EMMC_MERGE) ? 2 : 1, 0);
         draw_button(g, L.modal_no_x, L.modal_no_y, L.modal_no_w, L.modal_no_h,
                     "取消", 0, 0);
     }
@@ -3587,7 +3764,7 @@ static void gui_start_op(Gui *g, Op op)
         }
         free(lb);
     }
-    if (op == OP_TTL_BOOT || op == OP_EMMC || op == OP_LOGO) {
+    if (op == OP_TTL_BOOT || op == OP_EMMC || op == OP_LOGO || op == OP_EMMC_MERGE) {
         if (!have_serial || access(serial, R_OK | W_OK) != 0) {
             fail_worker(st, "TTL 串口不可访问: %s", have_serial ? serial : "(未找到 /dev/ttyUSB*)");
             return;
@@ -3837,6 +4014,11 @@ static void on_button_press(Gui *g, int x, int y)
     if (x >= L.ser_btn_x && x <= L.ser_btn_x + L.ser_btn_w &&
         y >= L.ser_btn_y && y <= L.ser_btn_y + L.ser_btn_h) {
         gui_start_op(g, OP_TTL_BOOT);
+        return;
+    }
+    if (x >= L.merge_x && x <= L.merge_x + L.merge_w &&
+        y >= L.merge_y && y <= L.merge_y + L.merge_h) {
+        state_lock(st); st->dialog = 1; st->pending_op = OP_EMMC_MERGE; st->dirty = 1; state_unlock(st);
         return;
     }
     if (x >= L.logo_only_x && x <= L.logo_only_x + L.logo_only_w &&
@@ -4148,7 +4330,7 @@ static int run_gui(const char *initial_image, const char *initial_logo)
 
 static void usage(const char *argv0)
 {
-    printf("ZTE W600E5G split-step flasher GUI (pure C/X11, dynamic)\n"
+    printf("ZTE W600E5G split-step flasher GUI (pure C/X11)\n"
            "Usage: %s [--image PATH] [--logo CUSTOM_LOGO.bmp]\n"
            "       %s --build-bootimg BOOTFS_DIR OUT_IMG [CUSTOM_LOGO.bmp]\n"
            "       %s --dump-agent-script | --dump-agent-unit\n"

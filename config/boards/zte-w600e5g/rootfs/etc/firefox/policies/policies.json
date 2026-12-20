@@ -2,8 +2,9 @@
   "policies": {
     "Preferences": {
       "fission.autostart": false,
-      "dom.ipc.processCount": 2,
-      "browser.tabs.unloadOnLowMemory": true
+      "dom.ipc.processCount": 1,
+      "browser.tabs.unloadOnLowMemory": true,
+      "browser.cache.memory.capacity": 32768
     }
   }
 }

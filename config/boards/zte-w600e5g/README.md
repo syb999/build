@@ -389,10 +389,35 @@ the agent never flashes eMMC until the button is clicked).
   PulseAudio currently holds it; use `parecord` or stop the PA stream.
 - Camera: built-in webcam is a USB UVC `Luxvisions Innotech HD WebCam`
   (30c9:003d), not the MIPI GC8034/OS04A10 nodes in the vendor dtb. Its power
-  enable is GPIO3_PA2 (gpio98, active high, vendor `gpio-cameraen`/camera-pwr),
-  held high by `camera_pwr_hog` under `&gpio3`. With the hog, /dev/video0 and
-  /dev/video1 appear automatically and `gst-launch-1.0 v4l2src` captures JPEG.
-  csi2/rkisp/i2c4 disabled is fine for this UVC webcam.
+  enable is GPIO3_PA2 (gpio98, active high, vendor `gpio-cameraen`/camera-pwr).
+  It is exposed as gpio-led `camera_power` (default off) under `&leds` with
+  pinctrl `zte_camera_pwr` instead of a permanent gpio-hog.  The udev rule also
+  forces `brightness=0` on every LED add so the camera is off by default on
+  every boot. Userspace control:
+  `/usr/local/bin/zte-camera-power on|off|toggle|status` (writes
+  `/sys/class/leds/camera_power/brightness`; udev rule 99-zte-camera-power.rules
+  gives the video group write access). Desktop GUI: GTK3
+  `/usr/local/bin/zte-camera-switch` with a switch, power/USB status labels and
+  2 s auto refresh; application entry
+  `/usr/share/applications/zte-camera-switch.desktop` and desktop launcher in
+  `/etc/skel/Desktop` (board hook also copies it to existing users' 桌面/Desktop).
+  With camera power on, /dev/video0 and /dev/video1 appear and
+  `gst-launch-1.0 v4l2src` captures JPEG. When off, the USB camera should
+  disappear/re-enumerate on power on. csi2/rkisp/i2c4 disabled is fine for this
+  UVC webcam.
+- Default web browser: rootfs overlay `/etc/xdg/xfce4/helpers.rc` sets
+  `WebBrowser=firefox` (the distro default `debian-sensible-browser` resolves
+  to the Ubuntu chromium snap stub, which fails because the snap is absent);
+  board hooks also run `update-alternatives --set x-www-browser /usr/bin/firefox`.
+- Timezone/first-login: rootfs overlay presets `/etc/timezone` and
+  `/etc/localtime` to Asia/Shanghai; `scripts/fix_firstlogin_timezone.py`
+  patches `/usr/lib/armbian/armbian-firstlogin` so it uses `Asia/Shanghai`
+  instead of calling `tzselect` (which asks Beijing Time vs Xinjiang Time for
+  China and previously left the timezone unset on error).
+- Swap: the board hook writes `ZRAM_PERCENTAGE=100` into
+  `/etc/default/armbian-zram-config` (Armbian default 50%), making zram0 swap
+  ~1.9GiB on the 2GB board instead of ~1GiB.  No disk swap file is used;
+  reboot required for the new size to take effect.
 - Power / power key: final behavior is long-press-only shutdown.
   `rootfs/etc/systemd/logind.conf.d/60-zte-powerkey.conf` sets
   `HandlePowerKey=ignore`; `rootfs/usr/local/bin/zte-powerkey-longpress.py`
@@ -582,6 +607,24 @@ the agent never flashes eMMC until the button is clicked).
   - `firefox.sh` must NOT export `MOZ_DISABLE_RDD_SANDBOX=1` globally; the hook
     removes any such line and asserts it is gone (normal launcher stays
     sandboxed).
+  - 2GB first-launch stability: the first-ever Firefox GUI launch in a fresh
+    image (profile creation: `places.sqlite`, `favicons.sqlite`, `storage/`)
+    can freeze the whole system; after a hard reboot the profile exists and
+    Firefox is stable with full GPU acceleration and VPU decode. Panfrost
+    `Purging ... bytes` messages also occur on stable boots and are not the
+    root cause; forcing software GL on boot 1 did not prevent the freeze.
+    Fix: `/usr/local/bin/zte-firefox-firstrun-init.sh` (XDG autostart
+    `etc/xdg/autostart/zte-firefox-firstrun-init.desktop`) runs Firefox
+    `--headless` on first login when `~/.config/mozilla/firefox/profiles.ini`
+    is absent, waits until `places.sqlite` + `favicons.sqlite` exist, then
+    stops it cleanly. `firefox.sh` waits up to 60 s on the init flock
+    (`$XDG_RUNTIME_DIR/zte-firefox-init.lock`) so clicking Firefox during init
+    cannot collide with it. GPU acceleration and VPU hard decode stay enabled
+    on every boot; `firefox/zte-rkmpp.js` keeps 2GB memory tuning
+    (32MiB cache, `dom.ipc.processCount=1`, unload tabs) and disables
+    first-run welcome/default-browser/telemetry prompts. Verified: init script
+    in a clean HOME creates the full profile in ~17 s and exits with no
+    leftover Firefox process/lock.
   - libavcodec60 stays private in `/opt/ffmpeg6`: FFmpeg 6's rkmpp decoder only
     outputs DRM_PRIME/NV12 (avctx->pix_fmt defaults to DRM_PRIME), which Firefox
     cannot consume; Firefox therefore loads libavcodec58 (keep `/opt/ffmpeg6`

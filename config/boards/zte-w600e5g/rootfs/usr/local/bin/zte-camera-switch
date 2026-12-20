@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""ZTE W600E5G desktop camera power switch (GTK3)."""
+import os
+import subprocess
+import time
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, GLib
+
+BRIGHTNESS = "/sys/class/leds/camera_power/brightness"
+POWER_HELPER = "/usr/local/bin/zte-camera-power"
+
+
+def camera_power_available():
+    return os.path.exists(BRIGHTNESS)
+
+
+def camera_power_on():
+    try:
+        with open(BRIGHTNESS, "r") as f:
+            return f.read().strip() != "0"
+    except OSError:
+        return None
+
+
+def usb_camera_present():
+    base = "/sys/bus/usb/devices"
+    try:
+        for name in os.listdir(base):
+            d = os.path.join(base, name)
+            try:
+                if (open(os.path.join(d, "idVendor")).read().strip().lower() == "30c9" and
+                        open(os.path.join(d, "idProduct")).read().strip().lower() == "003d"):
+                    return True
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return False
+
+
+class CameraSwitchWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="摄像头电源开关")
+        self.set_border_width(18)
+        self.set_default_size(380, 210)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        try:
+            self.set_icon_name("camera-web")
+        except Exception:
+            pass
+
+        self._updating = False
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.add(vbox)
+
+        title = Gtk.Label()
+        title.set_markup("<b><span size=\"large\">内置 USB 摄像头</span></b>")
+        title.set_xalign(0)
+        vbox.pack_start(title, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        vbox.pack_start(row, False, False, 0)
+        self.power_label = Gtk.Label(label="供电状态：读取中...")
+        self.power_label.set_xalign(0)
+        row.pack_start(self.power_label, True, True, 0)
+        self.switch = Gtk.Switch()
+        self.switch.set_valign(Gtk.Align.CENTER)
+        self.switch.connect("notify::active", self.on_switch)
+        row.pack_end(self.switch, False, False, 0)
+
+        self.usb_label = Gtk.Label(label="USB 摄像头：读取中...")
+        self.usb_label.set_xalign(0)
+        vbox.pack_start(self.usb_label, False, False, 0)
+
+        hint = Gtk.Label(label="关闭供电后摄像头将从 USB 消失，/dev/video* 不再出现；\n重新开启后会自动重新枚举。")
+        hint.set_xalign(0)
+        hint.set_line_wrap(True)
+        try:
+            hint.set_markup("<small>关闭供电后摄像头将从 USB 消失，/dev/video* 不再出现；\n重新开启后会自动重新枚举。</small>")
+        except Exception:
+            pass
+        vbox.pack_start(hint, False, False, 0)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        vbox.pack_end(btn_row, False, False, 0)
+        refresh = Gtk.Button(label="刷新状态")
+        refresh.connect("clicked", lambda _b: self.refresh())
+        btn_row.pack_start(refresh, True, True, 0)
+        close = Gtk.Button(label="关闭")
+        close.connect("clicked", lambda _b: self.destroy())
+        btn_row.pack_end(close, False, False, 0)
+
+        self.connect("destroy", Gtk.main_quit)
+        self.refresh()
+        GLib.timeout_add_seconds(2, self.tick)
+
+    def tick(self):
+        # Avoid stepping on an in-progress toggle; refresh quietly.
+        if not self._updating:
+            self.refresh()
+        return True
+
+    def refresh(self):
+        available = camera_power_available()
+        on = camera_power_on()
+        self._updating = True
+        try:
+            if not available or on is None:
+                self.switch.set_sensitive(False)
+                self.power_label.set_text("供电状态：不可用（缺少 camera_power 节点）")
+                self.usb_label.set_text("请先刷入带摄像头电源控制的 DTB")
+            else:
+                self.switch.set_sensitive(True)
+                self.switch.set_active(on)
+                self.power_label.set_text("供电状态：已开启" if on else "供电状态：已关闭")
+                usb = usb_camera_present()
+                if on:
+                    self.usb_label.set_text("USB 摄像头：已枚举" if usb else "USB 摄像头：尚未枚举（可稍等几秒）")
+                else:
+                    self.usb_label.set_text("USB 摄像头：%s" % ("仍存在（异常）" if usb else "已断开"))
+        finally:
+            self._updating = False
+
+    def on_switch(self, switch, _pspec):
+        if self._updating:
+            return
+        want_on = switch.get_active()
+        self._updating = True
+        switch.set_sensitive(False)
+        try:
+            p = subprocess.run([POWER_HELPER, "on" if want_on else "off"],
+                               capture_output=True, text=True)
+            if p.returncode != 0:
+                msg = (p.stderr or p.stdout or "操作失败").strip()
+                self.show_error(msg)
+            elif want_on:
+                time.sleep(1.0)
+        except Exception as e:
+            self.show_error(str(e))
+        finally:
+            self._updating = False
+            switch.set_sensitive(True)
+            self.refresh()
+
+    def show_error(self, msg):
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True,
+                                message_type=Gtk.MessageType.ERROR,
+                                buttons=Gtk.ButtonsType.OK,
+                                text="摄像头电源操作失败")
+        dlg.format_secondary_text(msg)
+        dlg.run()
+        dlg.destroy()
+
+
+def main():
+    win = CameraSwitchWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

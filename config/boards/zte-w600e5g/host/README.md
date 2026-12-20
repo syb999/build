@@ -1,9 +1,10 @@
-# ZTE W600E5G 主机端分步刷机工具（纯 C / X11，动态编译）
+# ZTE W600E5G 主机端分步刷机工具（纯 C / X11，支持动态/静态编译）
 
 `zte-w600e5g-flasher` 是运行在 Linux 主机上的纯 C + Xlib/Xft GUI 程序，
-不依赖 GTK/Qt/Python。**不使用静态链接**：在目标 Linux 系统上用
-`./build.sh` 动态编译，兼容 Linux Mint 20/21/22、Deepin 20.x、Ubuntu/Debian
-（也附带 Fedora/Arch 依赖名）。
+不依赖 GTK/Qt/Python。默认 `./build.sh` 动态编译，兼容 Linux Mint 20/21/22、
+Deepin 20.x、Ubuntu/Debian；如需跨发行版直接分发，可用 `./build.sh --static`
+编译全静态版本（不依赖目标系统的 glibc/X11/Xft/fontconfig/zlib 动态库），
+并可用 `STATIC=1 VERSION=1.0.7-static ./package_deb.sh` 生成静态 deb。
 
 ## 界面与操作（已拆分，按 1 → 2 → 3 → 4 顺序）
 
@@ -51,17 +52,26 @@
    - `一键引导到 U 盘启动`：只通过 TTL 发送 Ctrl+C 进入 U-Boot，执行
      `usb reset / usb storage / fatload / booti` 引导卡系统；**不写卡、不写 eMMC**。
    - 引导后等待卡内串口代理输出 `ZTE_AGENT_READY`，界面显示“串口代理：就绪”。
-4. **写入笔记本 eMMC（单独确认）**：
+4. **写入笔记本 eMMC（单独确认，自动合并 p19+p20）**：
    - 只有在第 3 步成功、U 盘系统已启动并验证后，点击才有效。
    - 点击后会弹出二次确认；确认后通过 TTL 向卡内代理发送触发口令，
-     代理才执行：备份原 `boot_a`（如选择了自定义 Logo，也备份原 logo 分区到
+     代理才执行：**若 p19（原 Android super，5GiB）仍存在且 p19/p20 布局为标准
+     5G + 21.6G，先自动把原 GPT 备份到卡内 `/root/recovery/emmc_gpt_before_merge.bin`，
+     删除 p19/p20 并新建编号 20、名称 `userdata`、范围 4831232..60620735 的
+     26.6GiB p20，然后继续复制 rootfs 并 resize2fs 扩容；如果 p19 已被合并过则
+     自动跳过 GPT 修改直接重装；如 p19/p20 布局异常则拒绝写入，不动 GPT/rootfs**；
+     随后：备份原 `boot_a`（如选择了自定义 Logo，也备份原 logo 分区到
      `/root/recovery/bk_logo_prev.img`）→ 删除 fstab 的 `/boot` 行 → 复制 rootfs 到
-     `/dev/mmcblk0p20` → `e2fsck` + `resize2fs` → 写入/校验 `/dev/mmcblk0p11`
+     新 `/dev/mmcblk0p20` → `e2fsck` + `resize2fs` → 写入/校验 `/dev/mmcblk0p11`
      （`boot_a`）→ 如有自定义 Logo，写入/校验 `/dev/mmcblk0p17`（logo 分区，
      两份 BMP）→ 自动重启到 eMMC。GUI 检测到
      `Kernel command line: ... root=/dev/mmcblk0p20` 后显示完成。
    - **`仅更新 Logo`**：不复制 rootfs、不改 boot_a，只备份并把卡内自定义 Logo
      写入 `/dev/mmcblk0p17`，用于已经刷好 eMMC 后快速换开机 Logo。
+   - **`合并 p19+p20`**：显式触发同样的“备份 GPT + 合并 p19+p20 + 重装”流程；
+     与普通「写入笔记本 eMMC」的区别只是按钮更醒目，普通写入现在也会自动合并。
+     如果已合并过（p20 已是 26.6GiB），会自动跳过 GPT 步骤只重装 rootfs。
+     需要用本版本工具重新执行第 2 步准备卡以升级卡内代理。
 
 注意：使用本工具准备的卡启动时，串口代理会占用 TTL 串口（屏蔽该卡的
 `serial-getty@ttyS2`），因此首次启动设置请在笔记本本机屏幕/键盘完成；
@@ -83,7 +93,18 @@ cd config/boards/zte-w600e5g/host
   安装；可用 `./build.sh --check` 只检查不安装/不编译
 - 检查中文字体（缺失会尝试安装 `fonts-noto-cjk` / `fonts-wqy-microhei`，
   失败只警告，不影响编译）
-- 动态编译 `./zte-w600e5g-flasher`，并确认不是静态可执行文件
+- 默认动态编译 `./zte-w600e5g-flasher`，并确认不是静态可执行文件；
+  加 `--static` 时执行全静态编译并确认 `ldd` 显示不是动态可执行文件
+
+生成 deb 包：
+
+```bash
+# 动态包（目标系统上编译）
+./package_deb.sh
+
+# 全静态包（跨发行版；依赖仅 pkexec/polkit，不再依赖 libx11-6/libxft2/libfontconfig1/zlib1g）
+STATIC=1 VERSION=1.0.7-static ./package_deb.sh
+```
 
 依赖包（Debian 系）：`build-essential pkg-config libx11-dev libxft-dev
 libfontconfig1-dev zlib1g-dev`，推荐中文字体 `fonts-noto-cjk`。

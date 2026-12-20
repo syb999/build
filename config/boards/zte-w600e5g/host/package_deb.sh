@@ -1,11 +1,12 @@
 #!/bin/bash
 # Build an installable .deb for ZTE W600E5G Flasher on the current host.
-# Build it on the target distribution (e.g. Linux Mint 21 / Deepin) so the
-# dynamically linked binary matches the host's glibc/X11.
+# Default: dynamically linked binary (matches the build host's glibc/X11).
+# STATIC=1: fully static X11/Xft/fontconfig/zlib binary for cross-distro use.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION="${VERSION:-1.0.6}"
+STATIC="${STATIC:-0}"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
 OUTDIR="${OUTDIR:-$HERE/dist}"
 
@@ -20,8 +21,12 @@ if [ ! -x ./build.sh ]; then
     exit 1
 fi
 
-# Check dependencies, then compile the dynamic binary on this host.
-./build.sh
+# Check dependencies, then compile on this host (static when STATIC=1).
+if [ "$STATIC" = "1" ]; then
+    ./build.sh --static
+else
+    ./build.sh
+fi
 
 for f in packaging/zte-w600e5g-flasher-launch \
          packaging/zte-w600e5g-flasher.desktop \
@@ -46,6 +51,13 @@ install -m644 packaging/zte-w600e5g-flasher.svg "$STAGE/usr/share/icons/hicolor/
 install -m755 packaging/postinst "$STAGE/DEBIAN/postinst"
 
 SIZE_KB=$(du -sk "$STAGE/usr" | awk '{print $1}')
+if [ "$STATIC" = "1" ]; then
+    DEPENDS="pkexec | policykit-1"
+    BUILD_NOTE="statically linked binary (no libX11/libXft/fontconfig/zlib runtime dependencies)"
+else
+    DEPENDS="libx11-6, libxft2, libfontconfig1, zlib1g, pkexec | policykit-1"
+    BUILD_NOTE="dynamically linked binary (build on the target distribution)"
+fi
 cat > "$STAGE/DEBIAN/control" <<EOF
 Package: zte-w600e5g-flasher
 Version: $VERSION
@@ -53,7 +65,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: syb999 <syb999@users.noreply.github.com>
-Depends: libx11-6, libxft2, libfontconfig1, zlib1g, pkexec | policykit-1
+Depends: $DEPENDS
 Recommends: fonts-noto-cjk | fonts-wqy-zenhei | fonts-wqy-microhei
 Installed-Size: $SIZE_KB
 Description: ZTE W600E5G Armbian firmware flasher GUI
@@ -63,6 +75,8 @@ Description: ZTE W600E5G Armbian firmware flasher GUI
  .
  The launcher uses pkexec (polkit) when started from the desktop icon and
  creates a desktop shortcut for existing users during installation.
+ .
+ Build: $BUILD_NOTE.
 EOF
 
 ( cd "$STAGE" && find usr -type f -exec md5sum {} + > DEBIAN/md5sums )

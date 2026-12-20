@@ -1,12 +1,13 @@
 [Unit]
-Description=Recover ITE keyboard/touchpad if xHCI host1 died during boot
+Description=Watch and recover ITE keyboard/touchpad on USB host1
 After=local-fs.target systemd-udev-trigger.service
 Before=display-manager.service
 
 [Service]
-Type=oneshot
+Type=simple
 ExecStart=/usr/local/bin/zte-usb-recover.sh
-RemainAfterExit=yes
+Restart=always
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target

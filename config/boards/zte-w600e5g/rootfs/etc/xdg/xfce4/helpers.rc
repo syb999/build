@@ -1,0 +1,10 @@
+#
+# Default helpers.rc for Xfce's Preferred Applications
+#
+# WorkBuddy/xdg-open relies on this; the distro default
+# WebBrowser=debian-sensible-browser resolves via x-www-browser to the
+# Ubuntu chromium snap stub, which fails when the snap is not installed.
+WebBrowser=firefox
+MailReader=thunderbird
+TerminalEmulator=debian-x-terminal-emulator
+FileManager=thunar
