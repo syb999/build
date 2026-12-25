@@ -852,7 +852,10 @@ static int build_boot_a(const char *bootfs, const char *logo_override,
     const uint64_t dtb_addr = (uint64_t)base + 0x01f00000ull;
     const char *cmdline =
         "root=/dev/mmcblk0p20 rootwait rootfstype=ext4 console=ttyS2,115200 "
-        "earlycon consoleblank=0 loglevel=7 cma=256M";
+        "earlycon consoleblank=0 loglevel=7 cma=256M "
+        "panic=20 softlockup_panic=1 softlockup_all_cpu_backtrace=1 "
+        "hardlockup_all_cpu_backtrace=1 hung_task_panic=1 "
+        "rcupdate.rcu_cpu_stall_timeout=30 sysrq_always_enabled";
     const uint32_t os_version = (11u << 14);
     const uint32_t os_patch_level = (21u << 4) | 7u;
 
@@ -2430,7 +2433,10 @@ static int ttl_boot_usb(AppState *st, const char *serial_path)
     serial_clear(&ser);
     serial_send_cmd(&ser,
         "setenv bootargs \"root=/dev/sda2 rootwait rootfstype=ext4 "
-        "console=ttyS2,115200 earlycon consoleblank=0 loglevel=7 cma=256M\"");
+        "console=ttyS2,115200 earlycon consoleblank=0 loglevel=7 cma=256M "
+        "panic=20 softlockup_panic=1 softlockup_all_cpu_backtrace=1 "
+        "hardlockup_all_cpu_backtrace=1 hung_task_panic=1 "
+        "rcupdate.rcu_cpu_stall_timeout=30 sysrq_always_enabled\"");
     if (serial_wait_prompt(&ser, st, 5000) != 0) {
         serial_tail(&ser, tail, sizeof(tail));
         close(ser.fd);

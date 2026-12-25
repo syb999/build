@@ -368,9 +368,21 @@ the agent never flashes eMMC until the button is clicked).
   drives the external amp in SPK path), selects the Speaker port, and chooses
   the internal sink on first boot (honoring a saved HDMI choice afterwards).
   `rootfs/usr/local/bin/zte-audio-toggle.sh` + menu entry "切换音频输出"
-  toggles between HDMI and internal speaker in one click. HDMI cable
-  insertion cannot auto-switch audio: this board has no HDMI HPD/EDID (see
-  display note above), so the SoC cannot tell when a TV is plugged in.
+  toggles between HDMI and internal speaker in one click.
+  HDMI audio auto-switch: `rootfs/usr/local/bin/zte-hdmi-audio-autoswitch`
+  (XDG autostart) detects a plugged-in TV via raw PHY HPD exposed by kernel
+  patch `004-zte-hdmi-hpd-sysfs.patch` as
+  `/sys/devices/platform/<platform>.hdmi/hpd_raw`, and/or via an HDMI-CEC poll
+  from the unregistered logical address to TV(0) on `/dev/cec0` (CDC_ONLY
+  config; CEC spec allows unregistered->TV poll even when HPD/EDID is absent).
+  On presence transitions it switches PulseAudio's default sink and moves
+  sink-inputs between `ZTE-HDMI-TV` and `ZTE-SPEAKER`; at startup it only
+  auto-selects HDMI when presence is detected so the saved/manual choice is
+  preserved when absent. If the TV has CEC disabled and the board HPD is not
+  wired, both detectors stay negative and the daemon remains passive; the
+  manual toggle menu entry still works. Test with
+  `zte-hdmi-audio-autoswitch --once` (prints hpd_raw/cec/default sink; log
+  `/tmp/zte-hdmi-audio-autoswitch.log`).
   Verified with 440Hz tone and playback of a microphone recording through the
   internal speakers; DAC 220->250 and HP Output Gain 0->3 gave the needed
   loudness (user confirmed).
@@ -461,7 +473,12 @@ the agent never flashes eMMC until the button is clicked).
   `zte-screenshot.sh` (saves into the user's XDG pictures directory, preferring
   an existing localized `~/图片` on Chinese systems then `~/Pictures`, as
   Screenshot_*.png + notification), 579
-  `zte-screen-toggle.sh` (eDP bl_power 0/4, keeps HDMI), 577 PulseAudio source
+  `zte-screen-toggle.sh` (full internal eDP off/on, keeps HDMI: off writes
+  bl_power=4 and `xrandr --output eDP-1 --off`; on restores the saved
+  mirror/extend layout via `zte-hdmi-modes.sh`, clears a stuck `fb_blank` via
+  `/sys/class/graphics/fb0/blank` 1->0 and rewrites brightness so pwm-backlight
+  re-enables PWM + GPIO2_PD3; also self-heals when eDP was left disabled by a
+  fullscreen game), 577 PulseAudio source
   mute toggle. Verified live: direct F2 reaches apps as F2 (file rename),
   Fn+F2 logs `fn F2/mute raw=60` and mutes, typing/touchpad unaffected; uinput
   device appears as `ZTE W600E5G Remapped Keyboard`. Recovery note: a warm
@@ -480,7 +497,11 @@ the agent never flashes eMMC until the button is clicked).
   hybrid-sleep.target are masked via `/etc/systemd/system/*.target -> /dev/null`,
   logind has IdleAction=ignore/HandleLidSwitch=ignore/HandleSuspendKey=ignore,
   and `zte-session-tweaks.sh` (XDG autostart) runs `xset s off -dpms` and
-  disables xfce4-power-manager dpms-enabled/blank timeouts.
+  disables xfce4-power-manager dpms-enabled/blank timeouts. Do **not** disable
+  xfwm4 compositing on this board: CloudEye / TYEyeClient's live-view QML
+  window is translucent and its native video windows sit underneath, so with
+  compositing off every camera pane looks black (decode/snapshot still fine).
+  `zte-session-tweaks.sh` forces `/general/use_compositing=true`.
 - USB-A: one port on USB3 OTG0 (fcc00000, needs `dr_mode = "host"`), one on host1
 - Serial console: UART2 0xfe660000, 115200 8N1 (fiq-debugger disabled in dts)
 - Charger bq25703 @i2c0 0x6b, smart battery bq40z50 @i2c0 0x0b (wired in dts):
@@ -639,3 +660,58 @@ the agent never flashes eMMC until the button is clicked).
 - On this laptop the vendor 2017.09 U-Boot on eMMC is kept (no saveenv, Ctrl+C
   breaks autoboot). The Armbian image U-Boot is built with the Rock 3A defconfig and
   is not intended to overwrite `uboot_a` on the board until verified.
+
+## Kernel crash / freeze diagnostics
+
+Enabled so a Firefox/freeze event leaves a trace instead of a silent hang:
+
+- Kernel config (`config/kernel/linux-rk35xx-vendor.config`):
+  `CONFIG_SOFTLOCKUP_DETECTOR=y`, `CONFIG_HARDLOCKUP_DETECTOR=y`,
+  `CONFIG_DETECT_HUNG_TASK=y` (30 s), `CONFIG_BOOTPARAM_*_PANIC=y`,
+  `CONFIG_WQ_WATCHDOG=y`, `CONFIG_PSTORE_PMSG=y`,
+  `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=1`, `CONFIG_PANIC_TIMEOUT=20`,
+  `CONFIG_RCU_CPU_STALL_TIMEOUT=30`.  Requires a kernel rebuild
+  (`CLEAN_LEVEL=make-kernel`).
+- Boot cmdline (armbianEnv `extraargs` and flasher 1.0.14+ boot_a/booti):
+  `panic=20 softlockup_panic=1 softlockup_all_cpu_backtrace=1
+  hardlockup_all_cpu_backtrace=1 hung_task_panic=1
+  rcupdate.rcu_cpu_stall_timeout=30 sysrq_always_enabled`.
+- Runtime overrides in `/etc/sysctl.d/90-zte-kernel-debug.conf`:
+  `kernel.sysrq=1`, `kernel.panic=20`, hung-task 30 s + panic,
+  soft/hard-lockup panic + all-CPU backtrace.
+- Capture paths: TTL serial `console=ttyS2,115200`; ramoops pstore
+  (`reserved-memory/ramoops@110000`, console-size 512 KiB, pmsg enabled) is
+  copied by `systemd-pstore` on the next boot to
+  `/var/lib/systemd/pstore/console-ramoops-0` (and `pmsg-ramoops-0`), or read
+  live at `/sys/fs/pstore/`. A panic auto-reboots after 20 s so pstore can be
+  read without a power cycle.
+- To stop automatic panic/reboot while keeping pstore: set
+  `kernel.panic=0 hung_task_panic=0 softlockup_panic=0 hardlockup_panic=0` in
+  `/etc/sysctl.d/90-zte-kernel-debug.conf` and `systemctl restart systemd-sysctl`
+  (or remove the panic args from the boot cmdline). Trigger a manual dump over
+  TTL with SysRq (`w` blocked tasks, `t` all task stacks, `l` all CPU stacks);
+  `/proc/sysrq-trigger` also works if the system still responds.
+- Automatic log preservation without serial:
+  - `rootfs/etc/systemd/journald.conf.d/90-zte-persistent.conf` overrides
+    Armbian's `Storage=volatile` with `Storage=persistent`, `SyncIntervalSec=2s`,
+    `SystemMaxUse=256M`; kernel printk logs reach `/var/log/journal` within
+    ~2 s, so they survive a hard power-off.
+  - `rootfs/etc/systemd/system.conf.d/90-zte-watchdog.conf` sets
+    `RuntimeWatchdogSec=60s` (+ `RebootWatchdogSec=2min`) on the RK3568 DW
+    watchdog `/dev/watchdog` (`watchdog@fe600000`, `CONFIG_DW_WATCHDOG=y`).  If
+    PID1/kernel stops responding, the SoC resets at ~60 s; 60 s > hung_task
+    30 s + panic=20 so software panic dumps finish first.  pstore survives the
+    warm reset.
+  - `rootfs/usr/local/bin/zte-crash-collect.sh` + enabled
+    `zte-crash-collect.service` run at each boot after `systemd-pstore.service`
+    and archive to `/var/log/zte-crash/<timestamp>/` (latest symlink at
+    `/var/log/zte-crash/latest`):
+    `pstore-saved/console-ramoops-0` + `pmsg-ramoops-0`, `pstore-live/`,
+    `prev-boot-kernel.log` (`journalctl -b -1 -k`), and
+    `prev-boot-journal-tail.log`.  Only the 5 newest archives are kept.
+  - After a freeze/reboot, inspect via SSH (no serial needed):
+    `ls -lt /var/log/zte-crash/`, `cat /var/log/zte-crash/latest/prev-boot-kernel.log`,
+    `cat /var/log/zte-crash/latest/pstore-saved/console-ramoops-0`,
+    `journalctl -b -1 -k`.  Wait at least ~60 s after a freeze so watchdog/panic
+    can auto-reboot (preserving pstore); if you power off sooner, persistent
+    journal still has the last ~2 s of kernel logs.

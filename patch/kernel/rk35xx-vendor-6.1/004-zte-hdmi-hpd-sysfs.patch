@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@localhost>
+Date: Sat, 26 Dec 2026 00:20:00 +0800
+Subject: [PATCH] drm/rockchip: dw-hdmi: export raw HPD for audio autoswitch
+
+The W600E5G uses force-output so the DRM connector is always connected.
+Expose the raw PHY HPD bit as hpd_raw sysfs so userspace can detect
+when a TV is actually plugged in and switch the default audio sink.
+---
+--- a/drivers/gpu/drm/rockchip/dw_hdmi-rockchip.c
++++ b/drivers/gpu/drm/rockchip/dw_hdmi-rockchip.c
+@@ -4504,6 +4504,19 @@
+ 	.unbind	= dw_hdmi_rockchip_unbind,
+ };
+ 
++static ssize_t hpd_raw_show(struct device *dev,
++			    struct device_attribute *attr, char *buf)
++{
++	struct rockchip_hdmi *hdmi = dev_get_drvdata(dev);
++	int hpd = 0;
++
++	if (hdmi && hdmi->hdmi)
++		hpd = dw_hdmi_phy_read_hpd(hdmi->hdmi, hdmi) ==
++		      connector_status_connected;
++	return sysfs_emit(buf, "%d\n", hpd);
++}
++static DEVICE_ATTR_RO(hpd_raw);
++
+ static int dw_hdmi_rockchip_probe(struct platform_device *pdev)
+ {
+ 	struct rockchip_hdmi *hdmi;
+@@ -4533,6 +4546,10 @@
+ 	hdmi->chip_data = plat_data->phy_data;
+ 
+ 	platform_set_drvdata(pdev, hdmi);
++	/* Raw HPD for userspace audio auto-switch (force-output keeps DRM
++	 * connector always connected, so DRM status cannot report plug state). */
++	if (device_create_file(&pdev->dev, &dev_attr_hpd_raw))
++		dev_warn(&pdev->dev, "failed to create hpd_raw sysfs file\n");
+ 	pm_runtime_enable(&pdev->dev);
+ 	pm_runtime_get_sync(&pdev->dev);
+ 

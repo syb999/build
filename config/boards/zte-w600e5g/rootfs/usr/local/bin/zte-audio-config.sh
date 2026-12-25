@@ -25,6 +25,14 @@ if [ -n "$SINK" ]; then
 	SAVED=""
 	[ -f "$STATE" ] && SAVED=$(cat "$STATE" 2>/dev/null)
 	HDMI=$(pactl list short sinks 2>/dev/null | grep hdmi-sound | cut -f2 | head -n1)
+	DETECT=""
+	if [ -x /usr/local/bin/zte-hdmi-audio-autoswitch ]; then
+		DETECT=$(/usr/local/bin/zte-hdmi-audio-autoswitch --detect 2>/dev/null | head -n1)
+	fi
+	if [ "$DETECT" = "1" ] && [ -n "$HDMI" ]; then
+		# TV presence detected (raw HPD or HDMI-CEC poll) at login.
+		pactl set-default-sink "$HDMI" >/dev/null 2>&1
+	else
 	case "$SAVED" in
 		*hdmi*)
 			[ -n "$HDMI" ] && pactl set-default-sink "$HDMI" >/dev/null 2>&1
@@ -41,6 +49,7 @@ if [ -n "$SINK" ]; then
 			fi
 			;;
 	esac
+	fi
 fi
 # Apply the RK817 mixer AFTER PulseAudio port selection: changing the active
 # port makes PulseAudio rewrite Speaker/Headphone Switch, which must not undo

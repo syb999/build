@@ -7,9 +7,12 @@ if command -v xfconf-query >/dev/null 2>&1; then
 	xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-ac -n -t int -s 0 2>/dev/null
 	xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-battery -n -t int -s 0 2>/dev/null
 	xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/lock-screen-suspend-hibernate -n -t bool -s false 2>/dev/null
-	# 2GB RAM laptop: window compositing adds full-screen copies and hurts
-	# responsiveness on the RK3568 GPU; disable it for a lighter desktop.
-	xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null
+	# CloudEye / TYEyeClient live view: its translucent QML overlay sits above
+	# the native video windows.  Without the X compositor the overlay turns
+	# opaque black and every video pane looks black (decoding/snapshot still
+	# works).  Keep xfwm4 compositing enabled on this board.
+	xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s true 2>/dev/null
+	xfconf-query -c xfwm4 -p /general/use_compositing -s true 2>/dev/null
 	# Default Ctrl+Alt+T opens a terminal (XFCE's custom shortcut table
 	# overrides the /commands/default one on this Armbian image; exo-open is
 	# not reliable here, invoke xfce4-terminal directly).

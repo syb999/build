@@ -1,0 +1,13 @@
+[Unit]
+Description=Archive previous-boot kernel/pstore crash logs to /var/log/zte-crash
+After=local-fs.target systemd-pstore.service systemd-journald.service
+Before=display-manager.service
+ConditionPathExists=/var/log
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/zte-crash-collect.sh
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

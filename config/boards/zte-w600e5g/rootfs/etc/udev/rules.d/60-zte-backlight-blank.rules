@@ -1,0 +1,5 @@
+# Allow the desktop user (video group) to clear a stuck fb_blank when the
+# screen-off hotkey turns the internal eDP panel back on.  Without write access,
+# /sys/class/graphics/fb0/blank stays at POWERDOWN and pwm-backlight ignores
+# bl_power=0/brightness>0 (panel stays black after long idle).
+SUBSYSTEM=="graphics", KERNEL=="fb*", ACTION=="add|change", RUN+="/bin/chown root:video /sys/class/graphics/%k/blank", RUN+="/bin/chmod 0660 /sys/class/graphics/%k/blank"

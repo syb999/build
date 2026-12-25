@@ -1,0 +1,2 @@
+# HDMI CEC adapter (used to poll TV presence for HDMI audio auto-switch)
+SUBSYSTEM=="cec", TAG+="uaccess", GROUP="video", MODE="0660"

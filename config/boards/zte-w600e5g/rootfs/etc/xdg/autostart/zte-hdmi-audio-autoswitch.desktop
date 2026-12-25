@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ZTE HDMI Audio Auto Switch
+Comment=Switch PulseAudio to HDMI when TV presence is detected
+Exec=/usr/local/bin/zte-hdmi-audio-autoswitch
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=XFCE;
