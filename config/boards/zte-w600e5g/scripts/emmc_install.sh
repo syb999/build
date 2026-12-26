@@ -59,6 +59,15 @@ mkdir -p /run /root/recovery
 
 	echo "--- freeze / and copy rootfs ---"
 	sync
+	# The TF test bootargs/sysctl set hung_task_panic=1 for crash diagnostics.
+	# fsfreeze -f / deliberately blocks systemd-journal/other writers for the
+	# whole 10-25 min copy, so khungtaskd would panic after 30 s and abort the
+	# install. Disable hung/lockup panic detectors only for this frozen window;
+	# the system reboots right after a successful install.
+	echo 0 > /proc/sys/kernel/hung_task_panic 2>/dev/null || true
+	echo 0 > /proc/sys/kernel/hung_task_timeout_secs 2>/dev/null || true
+	echo 0 > /proc/sys/kernel/softlockup_panic 2>/dev/null || true
+	echo 0 > /proc/sys/kernel/hardlockup_panic 2>/dev/null || true
 	fsfreeze -f / || fail "fsfreeze / failed"
 	echo "rootfs frozen; copying $(date -u)"
 	dd if="$SRC" of="$DST" bs=4M conv=fsync status=progress || {

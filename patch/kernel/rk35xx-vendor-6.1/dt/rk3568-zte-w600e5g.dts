@@ -57,6 +57,10 @@
 		reset-delay-ms = <60>;
 		width-mm = <302>;
 		height-mm = <189>;
+		/* panel-simple DT descriptor: these are u32 enums (not strings).
+		 * connector-type 14 = DRM_MODE_CONNECTOR_eDP; bpc 8 for eDP. */
+		connector-type = <14>;
+		bpc = <8>;
 
 		panel-timing {
 			clock-frequency = <164810000>;
@@ -282,6 +286,32 @@
 
 &edp_in_vp1 {
 	status = "okay";
+};
+
+/* VOP IOMMU shares RK3568_PD_VO with the VOP. Without this power-domains
+ * link the IOMMU can sit unpowered when panel_simple loads late from the
+ * USB rootfs; vop2 then fails to attach DMA (FORCE_RESET timeout, -110) and
+ * the internal eDP stays black. Upstream fix for rk356x vop_mmu. */
+&vop_mmu {
+	status = "okay";
+	power-domains = <&power RK3568_PD_VO>;
+};
+
+/* The NPU driver requests its IRQ by the DT name "npu_irq"; without
+ * interrupt-names the first lookup logs a spurious -ENXIO before the
+ * index-based fallback succeeds. */
+&rknpu {
+	interrupt-names = "npu_irq";
+};
+
+/* No MIPI-DSI panel on this laptop; EVB enables these routes and the DRM
+ * logo code then complains "route-dsi0: failed to get logo,offset". */
+&route_dsi0 {
+	status = "disabled";
+};
+
+&route_dsi1 {
+	status = "disabled";
 };
 
 &route_edp {

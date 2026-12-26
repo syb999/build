@@ -326,6 +326,10 @@ the agent never flashes eMMC until the button is clicked).
 - HDMI output present (product dtb `route-hdmi` okay on VP0, `hdmi_sound` okay;
   eDP stays on VP1). DTS must keep `&hdmi`/`&hdmi_in_vp0`/`&route_hdmi` enabled;
   HDMI-A-1 connector appears under /sys/class/drm/.
+  The VOP IOMMU (`iommu@fe043e00`) shares `RK3568_PD_VO` and must carry
+  `power-domains = <&power RK3568_PD_VO>;` in the DTS (upstream rk356x
+  fix); without it a late `panel_simple` module load from a USB rootfs can
+  make `rk_iommu: FORCE_RESET command timed out` and leave eDP black.
   On this board HDMI HPD is not asserted (`HDMI_PHY_STAT0` HPD=0 and DDC bus
   i2c-7 has no EDID at 0x50 even with a live sink), so the dts uses
   `force-output` with fixed 1920x1080p60 timings (`force_timing`).

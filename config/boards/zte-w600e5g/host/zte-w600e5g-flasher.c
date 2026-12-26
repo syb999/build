@@ -1067,6 +1067,12 @@ static const char *AGENT_SCRIPT =
     "        fi\n"
     "        say \"ZTE_EMMC_INSTALL_STEP copy_rootfs\"\n"
     "        sync\n"
+    "        # fsfreeze blocks journald/rootfs writers for the whole copy; the TF\n"
+    "        # boot has hung_task_panic=1 (30 s), which would panic mid-install.\n"
+    "        echo 0 > /proc/sys/kernel/hung_task_panic 2>/dev/null || true\n"
+    "        echo 0 > /proc/sys/kernel/hung_task_timeout_secs 2>/dev/null || true\n"
+    "        echo 0 > /proc/sys/kernel/softlockup_panic 2>/dev/null || true\n"
+    "        echo 0 > /proc/sys/kernel/hardlockup_panic 2>/dev/null || true\n"
     "        fsfreeze -f / || { say \"ZTE_EMMC_INSTALL_FAIL fsfreeze-failed\"; exit 1; }\n"
     "        dd if=\"$SRC\" of=\"$DST\" bs=4M conv=fsync status=progress >>\"$LOG\" 2>&1\n"
     "        rc=$?\n"
@@ -1857,6 +1863,7 @@ typedef struct {
     long long getty_ms;
     int saw_check_ok;
     int saw_check_fail;
+    int saw_kernel_panic;
     char check_info[300];
     char check_fail[200];
     int saw_ok;
@@ -1889,6 +1896,8 @@ static void serial_line(Serial *s, const char *line)
         s->saw_check_fail = 1;
         snprintf(s->check_fail, sizeof(s->check_fail), "%.180s", line);
     }
+    if (strstr(line, "Kernel panic") || strstr(line, "hung_task: blocked tasks"))
+        s->saw_kernel_panic = 1;
     if (strstr(line, "ZTE_AGENT_PONG")) s->saw_agent_pong = 1;
     if (strstr(line, "ZTE_AGENT_ACK")) s->saw_agent_ack = 1;
     if (strstr(line, "ZTE_EMMC_INSTALL_STEP ")) {
@@ -2601,6 +2610,9 @@ static int emmc_flash(AppState *st, const char *serial_path)
     snprintf(token, sizeof(token), "%s %ld",
              is_merge_btn ? "ZTE_MERGE_EMMC_NOW" : "ZTE_FLASH_EMMC_NOW",
              (long)time(NULL));
+    ser.saw_kernel_panic = 0;
+    ser.saw_fail = 0;
+    ser.fail_msg[0] = 0;
     serial_send_line(&ser, token);
     int got_ack = 0;
     long long ack_start = now_ms();
@@ -2629,6 +2641,13 @@ static int emmc_flash(AppState *st, const char *serial_path)
      * before treating the install as stalled. */
     while (now_ms() - install_start < 3600000) {
         serial_poll(&ser, 200);
+        if (!ok_seen && ser.saw_kernel_panic) {
+            close(ser.fd);
+            fail_worker(st, "eMMC 安装期间内核 panic（TTL 出现 Kernel panic / hung_task），安装已中断。\n"
+                        "原因：fsfreeze / 后 journald 写根文件系统阻塞，而测试系统 bootargs 的 hung_task_panic=1 在 30 秒后触发 panic。\n"
+                        "新版工具已在 fsfreeze 前关闭 hung_task/softlockup/hardlockup panic。请长按电源关机、拔出 TF 卡插回电脑，用新版工具重新执行第2步“仅准备已刷好的卡”注入新代理，再引导重试。");
+            return -1;
+        }
         if (ser.saw_fail && !ok_seen) {
             close(ser.fd);
             fail_worker(st, "eMMC 安装失败: %s\n%s",
