@@ -80,6 +80,10 @@ KEY_SCREEN_TOGGLE = 579
 KEY_MIC_TOGGLE = 577
 KEY_JOURNAL = 578
 KEY_F5 = 63
+# Windows/Meta keys: a standalone tap toggles "show desktop".
+KEY_LEFTMETA = 125
+KEY_RIGHTMETA = 126
+META_KEYS = (KEY_LEFTMETA, KEY_RIGHTMETA)
 
 # Default "media-first" raw code -> plain F-key code to forward to apps
 DIRECT_TO_FKEY = {
@@ -221,6 +225,15 @@ def screenshot():
 def hdmi_toggle():
     spawn(["/usr/local/bin/zte-hdmi-toggle.sh"])
 
+def show_desktop_toggle():
+    """Windows/Meta key alone: toggle XFCE/xfwm4 show-desktop state."""
+    wmctrl = "/usr/local/bin/wmctrl" if os.path.exists("/usr/local/bin/wmctrl") else "wmctrl"
+    r = run(["xprop", "-root", "_NET_SHOWING_DESKTOP"])
+    shown = bool(r and "= 1" in r.stdout)
+    action = "off" if shown else "on"
+    res = run([wmctrl, "-k", action])
+    log("win key -> show desktop %s (rc=%s)" % (action, None if res is None else res.returncode))
+
 # Fn+F2..F12 raw codes (KEY_F2..KEY_F12) and the two extra keys
 FN_ACTIONS = {
     60: ("F2/mute", lambda: volume_action("mute")),
@@ -284,6 +297,9 @@ def run_session(kb_path, cc_path, vk):
         fd_role[fd] = role
     log("grab started keyboard=%s consumer=%s (remap + uinput)" % (kb_path, cc_path))
     last = {}
+    meta_down = False
+    meta_used = False
+    meta_code = None
     try:
         while True:
             r, _, _ = select.select(list(fd_role), [], [], 0.5)
@@ -298,6 +314,39 @@ def run_session(kb_path, cc_path, vk):
                 for i in range(0, (len(data) // 24) * 24, 24):
                     sec, usec, typ, code, val = struct.unpack("<qqHHi", data[i:i + 24])
                     if typ == EV_KEY:
+                        if code in META_KEYS:
+                            # Buffer a standalone Windows/Meta press.  If it is
+                            # released without another key, toggle show-desktop
+                            # and do not forward it; if used as a modifier,
+                            # forward the buffered Meta press first.
+                            if val == 1:
+                                if not meta_down:
+                                    meta_down = True
+                                    meta_used = False
+                                    meta_code = code
+                                else:
+                                    meta_used = True
+                                    vk.key(code, val)
+                            elif val == 0:
+                                if meta_down and code == meta_code:
+                                    if not meta_used:
+                                        log("win key alone (%d) -> show desktop" % code)
+                                        try:
+                                            show_desktop_toggle()
+                                        except Exception as e:
+                                            log("show desktop failed: %s" % e)
+                                    else:
+                                        vk.key(code, 0)
+                                    meta_down = False
+                                    meta_used = False
+                                    meta_code = None
+                                else:
+                                    vk.key(code, val)
+                            continue
+                        if meta_down and not meta_used:
+                            meta_used = True
+                            vk.key(meta_code, 1)
+                            vk.syn()
                         if code in DIRECT_TO_FKEY:
                             # F2..F12 pressed without Fn: deliver ordinary F-key
                             vk.key(DIRECT_TO_FKEY[code], val)
