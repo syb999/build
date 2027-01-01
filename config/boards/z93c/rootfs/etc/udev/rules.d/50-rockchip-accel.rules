@@ -1,0 +1,13 @@
+# Rockchip accelerators: allow video/render group (desktop user) to use MPP, RGA, NPU
+KERNEL=="mpp_service", MODE="0660", GROUP="video"
+KERNEL=="rga", MODE="0660", GROUP="video"
+KERNEL=="rknpu", MODE="0660", GROUP="video"
+# MPP uses dma-heap (system / system-uncached / reserved) for decode/encode buffers
+SUBSYSTEM=="dma_heap", MODE="0660", GROUP="video"
+# PPA FFmpeg 4.4+rkmpp (VLC) hardcodes /dev/dma_heap/system-dma32; BSP kernel only
+# registers system/system-uncached, so alias the system heap (2GB RAM fits DMA32).
+SUBSYSTEM=="dma_heap", KERNEL=="system", SYMLINK+="dma_heap/system-dma32"
+# Let the desktop user write the internal eDP panel brightness / bl_power (hotkeys)
+SUBSYSTEM=="backlight", ACTION=="add|change", RUN+="/bin/chown root:video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod 0660 /sys/class/backlight/%k/brightness", RUN+="/bin/chown root:video /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod 0660 /sys/class/backlight/%k/bl_power"
+# Allow the hotkey/function-key remapper daemon (desktop user) to create a uinput keyboard
+KERNEL=="uinput", MODE="0660", GROUP="input"

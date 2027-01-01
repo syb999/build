@@ -1,0 +1,12 @@
+[Unit]
+Description=Z93C ALSA mixer defaults (HT5010 speaker I2S routing)
+After=sound.target local-fs.target
+Before=display-manager.service lightdm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/z93c-audio-mixer.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

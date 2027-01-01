@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C HDMI audio auto-route
+Comment=Switch PulseAudio default sink to HDMI when an HDMI display is connected
+Exec=/usr/local/bin/z93c-audio-route.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

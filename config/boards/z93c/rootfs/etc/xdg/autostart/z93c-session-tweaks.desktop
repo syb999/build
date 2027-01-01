@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C Session Tweaks
+Comment=Bind Ctrl+Alt+T to xfce4-terminal
+Exec=/usr/local/bin/z93c-session-tweaks.sh
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=XFCE;

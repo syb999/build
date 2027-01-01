@@ -1,0 +1,4 @@
+# Z93C: give PulseAudio distinguishable ALSA card descriptions/forms.
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="rk809-ht5010-sound", ENV{SOUND_FORM_FACTOR}="speaker"
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="hdmi-sound", ENV{SOUND_FORM_FACTOR}="tv"
+SUBSYSTEM=="sound", KERNEL=="card*", KERNELS=="spdif-sound", ENV{SOUND_FORM_FACTOR}="computer"

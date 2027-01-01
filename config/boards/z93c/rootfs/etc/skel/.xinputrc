@@ -1,0 +1,2 @@
+# Use Fcitx 4 with Sogou Pinyin for the Chinese input method.
+run_im fcitx

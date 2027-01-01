@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C HDMI input auto-preview
+Comment=Show the second HDMI input fullscreen when a source is plugged in; restore the desktop when unplugged
+Exec=/usr/local/bin/z93c-hdmi-in-route.py
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

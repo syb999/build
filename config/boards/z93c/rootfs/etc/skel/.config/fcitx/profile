@@ -1,0 +1,3 @@
+[Profile]
+IMName=sogoupinyin
+EnabledIMList=fcitx-keyboard-us:True,sogoupinyin:True

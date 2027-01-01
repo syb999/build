@@ -1,0 +1,3 @@
+#!/bin/sh
+# ZTE W600E5G: Chromium (normal, software video decode, version pinned).
+exec /usr/bin/chromium --disable-accelerated-video-decode --disable-component-update "$@"

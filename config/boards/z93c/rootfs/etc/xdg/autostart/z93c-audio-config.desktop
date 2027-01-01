@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C audio defaults
+Comment=Select Z93C HT5010 speaker output and RK809 mixer defaults
+Exec=/usr/local/bin/z93c-audio-config.sh
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

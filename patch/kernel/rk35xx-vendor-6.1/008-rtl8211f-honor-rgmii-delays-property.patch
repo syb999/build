@@ -1,0 +1,39 @@
+From: Hermes Agent <hermes@localhost>
+Subject: [PATCH] net: phy: realtek: honor realtek,rgmii-delays for RTL8211F
+
+On Z93C (RK3568 + RTL8211F), reliable DHCP/Ethernet at 100 Mb/s needs
+both the PHY-side RGMII delays and the MAC-side tx_delay/rx_delay.
+
+The board DTB must use phy-mode = "rgmii" because the vendor U-Boot's
+gmac_rockchip driver only probes the GMAC in that mode ("rgmii-id"
+results in "Net: No ethernet found", which breaks TFTP network boot).
+With generic RGMII the upstream rtl8211f driver clears the PHY TX/RX
+delay bits, so allow an optional "realtek,rgmii-delays" boolean on the
+PHY node to enable them while keeping PHY_INTERFACE_MODE_RGMII.
+
+--- a/drivers/net/phy/realtek.c
++++ b/drivers/net/phy/realtek.c
+@@ -10,6 +10,7 @@
+ #include <linux/phy.h>
+ #include <linux/module.h>
+ #include <linux/delay.h>
++#include <linux/property.h>
+ 
+ #define RTL821x_PHYSR				0x11
+ #define RTL821x_PHYSR_DUPLEX			BIT(13)
+@@ -352,8 +353,13 @@ static int rtl8211f_config_init(struct phy_device *phydev)
+ 
+ 	switch (phydev->interface) {
+ 	case PHY_INTERFACE_MODE_RGMII:
+-		val_txdly = 0;
+-		val_rxdly = 0;
++		if (device_property_read_bool(dev, "realtek,rgmii-delays")) {
++			val_txdly = RTL8211F_TX_DELAY;
++			val_rxdly = RTL8211F_RX_DELAY;
++		} else {
++			val_txdly = 0;
++			val_rxdly = 0;
++		}
+ 		break;
+ 
+ 	case PHY_INTERFACE_MODE_RGMII_RXID:

@@ -1,0 +1,26 @@
+From: Hermes Agent <hermes@localhost>
+Subject: [PATCH] net: stmmac: dwmac-rk: honor MAC rx/tx delays with rgmii-id
+
+On Z93C (RK3568 + RTL8211F), reliable TX at 100 Mb/s needs both the
+PHY-side RGMII delays (enabled by phy-mode = "rgmii-id") and the MAC-side
+delays (tx_delay/rx_delay).  The RK3568 set_to_rgmii path currently
+forces MAC delays off (-1, -1) for PHY_INTERFACE_MODE_RGMII_ID, ignoring
+explicit tx_delay/rx_delay properties in the board DT.
+
+Pass the configured tx_delay/rx_delay to set_to_rgmii() for RGMII_ID too.
+Boards that do not specify the properties keep the old behaviour because
+rk_gmac_probe() initializes both to -1 when the property is absent.
+
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-rk.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-rk.c
+@@ -2919,7 +2919,9 @@ static int rk_gmac_powerup(struct rk_priv_data *bsp_priv)
+ 	case PHY_INTERFACE_MODE_RGMII_ID:
+ 		dev_info(dev, "init for RGMII_ID\n");
+ 		if (bsp_priv->ops && bsp_priv->ops->set_to_rgmii)
+-			bsp_priv->ops->set_to_rgmii(bsp_priv, -1, -1);
++			bsp_priv->ops->set_to_rgmii(bsp_priv,
++						    bsp_priv->tx_delay,
++						    bsp_priv->rx_delay);
+ 		break;
+ 	case PHY_INTERFACE_MODE_RGMII_RXID:
+ 		dev_info(dev, "init for RGMII_RXID\n");

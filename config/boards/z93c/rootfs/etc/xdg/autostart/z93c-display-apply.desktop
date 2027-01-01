@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C Display Resolution Apply
+Comment=Apply saved LVDS logical resolution at login
+Exec=/usr/local/bin/z93c-display-apply.sh
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

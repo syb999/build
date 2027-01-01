@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e3a5f"/>
+    </linearGradient>
+    <linearGradient id="usb" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="22" fill="url(#bg)" stroke="#38bdf8" stroke-width="3"/>
+  <!-- USB/TF drive body -->
+  <rect x="36" y="34" width="56" height="66" rx="9" fill="url(#usb)" stroke="#e0f2fe" stroke-width="2.5"/>
+  <rect x="42" y="42" width="44" height="24" rx="4" fill="#0f172a" opacity="0.72"/>
+  <!-- lightning / flash symbol -->
+  <path d="M67 44 L55 61 H63 L59 75 L74 56 H65 Z" fill="#facc15" stroke="#fef08a" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- connector -->
+  <rect x="47" y="24" width="34" height="14" rx="3" fill="#cbd5e1" stroke="#475569" stroke-width="2"/>
+  <rect x="53" y="28" width="5" height="6" rx="1" fill="#334155"/>
+  <rect x="61" y="28" width="5" height="6" rx="1" fill="#334155"/>
+  <rect x="69" y="28" width="5" height="6" rx="1" fill="#334155"/>
+  <circle cx="50" cy="88" r="3" fill="#bbf7d0"/>
+  <rect x="58" y="83" width="24" height="5" rx="2.5" fill="#e0f2fe" opacity="0.85"/>
+  <rect x="58" y="92" width="16" height="4" rx="2" fill="#e0f2fe" opacity="0.55"/>
+</svg>

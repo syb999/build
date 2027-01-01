@@ -1,0 +1,21 @@
+[Unit]
+Description=ZTE W600E5G USB/TF serial flash agent (card only)
+After=local-fs.target systemd-udevd.service
+Before=display-manager.service
+Conflicts=serial-getty@ttyS2.service
+ConditionPathExists=/root/recovery/zte_agent_active
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/zte-serial-agent.sh
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS2
+TTYReset=no
+TTYVHangup=no
+TTYVTDisallocate=no
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

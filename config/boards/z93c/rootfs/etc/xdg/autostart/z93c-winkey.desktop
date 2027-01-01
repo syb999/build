@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Z93C Windows key show desktop
+Comment=Toggle show desktop when the Windows (Meta) key is tapped alone
+Exec=/usr/local/bin/z93c-winkey.py
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

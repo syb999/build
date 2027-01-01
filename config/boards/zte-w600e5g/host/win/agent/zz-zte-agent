@@ -1,0 +1,53 @@
+#!/bin/sh
+# Runs from initramfs init-bottom on a USB/TF-card boot only.
+# Injects the card serial agent + on-device boot_a builder into the ext4
+# rootfs, so a Windows host never has to write ext4 offline.
+case " $(cat /proc/cmdline 2>/dev/null) " in
+  *"root=/dev/sd"*) ;;
+  *) exit 0 ;;
+esac
+[ -d "$rootmnt" ] || exit 0
+[ -d /zte-flasher-hook ] || exit 0
+mount -o remount,rw "$rootmnt" 2>/dev/null || true
+R="$rootmnt"
+mkdir -p "$R/usr/local/bin" "$R/etc/systemd/system/multi-user.target.wants" \
+         "$R/etc/modprobe.d" "$R/root/recovery" "$R/etc/systemd/system/getty@.service.d" 2>/dev/null
+cp -f /zte-flasher-hook/zte-serial-agent.sh "$R/usr/local/bin/zte-serial-agent.sh" 2>/dev/null
+chmod 755 "$R/usr/local/bin/zte-serial-agent.sh" 2>/dev/null
+cp -f /zte-flasher-hook/zte-mkbootimg.py "$R/usr/local/bin/zte-mkbootimg.py" 2>/dev/null
+chmod 755 "$R/usr/local/bin/zte-mkbootimg.py" 2>/dev/null
+cp -f /zte-flasher-hook/zte-serial-agent.service "$R/etc/systemd/system/zte-serial-agent.service" 2>/dev/null
+chmod 644 "$R/etc/systemd/system/zte-serial-agent.service" 2>/dev/null
+ln -sf /etc/systemd/system/zte-serial-agent.service "$R/etc/systemd/system/multi-user.target.wants/zte-serial-agent.service" 2>/dev/null
+ln -sf /dev/null "$R/etc/systemd/system/serial-getty@ttyS2.service" 2>/dev/null
+ln -sf /dev/null "$R/etc/systemd/system/serial-getty@.service" 2>/dev/null
+rm -f "$R/root/recovery/auto_emmc_install" \
+      "$R/etc/systemd/system/zte-auto-emmc-install.service" \
+      "$R/etc/systemd/system/multi-user.target.wants/zte-auto-emmc-install.service" \
+      "$R/usr/local/bin/zte-auto-emmc-install.sh" 2>/dev/null
+cat > "$R/etc/modprobe.d/99-zte-disable-input-leds.conf" <<'EOF'
+# ZTE W600E5G: input_leds races with VT kbd LED triggers on vendor 6.1
+blacklist input_leds
+install input_leds /bin/true
+EOF
+if [ -f /zte-flasher-hook/logo_custom.bmp ]; then
+  cp -f /zte-flasher-hook/logo_custom.bmp "$R/root/recovery/logo_custom.bmp" 2>/dev/null
+  chmod 600 "$R/root/recovery/logo_custom.bmp" 2>/dev/null
+else
+  rm -f "$R/root/recovery/logo_custom.bmp" 2>/dev/null
+fi
+# Force the card agent to rebuild boot_a from the current bootfs + logo.
+rm -f "$R/root/recovery/boot_a_armbian.img" 2>/dev/null
+if [ -f "$R/root/.not_logged_in_yet" ]; then
+  cat > "$R/etc/systemd/system/getty@.service.d/override.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --noissue --autologin root %I $TERM
+Type=idle
+EOF
+fi
+printf 'agent\n' > "$R/root/recovery/zte_agent_active" 2>/dev/null
+chmod 600 "$R/root/recovery/zte_agent_active" 2>/dev/null
+chmod 700 "$R/root/recovery" 2>/dev/null
+sync
+exit 0

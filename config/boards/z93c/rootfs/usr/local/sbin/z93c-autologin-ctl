@@ -1,0 +1,38 @@
+#!/bin/sh
+# Root helper behind the "开机自动登录进入桌面" checkbox in z93c-display-settings.
+# Allowed without a password for members of sudo via /etc/sudoers.d/z93c-autologin.
+set -eu
+
+[ "$(id -u)" -eq 0 ] || exit 1
+ACTION="${1:-status}"
+CONF=/etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf
+
+case "$ACTION" in
+status)
+	if [ -f "$CONF" ] && grep -q '^autologin-user=.' "$CONF" 2>/dev/null; then
+		user=$(sed -n 's/^autologin-user=//p' "$CONF" | head -n1)
+		printf 'on %s\n' "$user"
+	else
+		printf 'off\n'
+	fi
+	;;
+on)
+	user="${SUDO_USER:-oem}"
+	[ "$user" = "root" ] && user=oem
+	id "$user" >/dev/null 2>&1 || exit 2
+	mkdir -p /etc/lightdm/lightdm.conf.d
+	tmp=$(mktemp /etc/lightdm/lightdm.conf.d/.z93c-autologin.XXXXXX)
+	printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nuser-session=xfce\n' "$user" > "$tmp"
+	chmod 0644 "$tmp"
+	mv "$tmp" "$CONF"
+	printf 'on %s\n' "$user"
+	;;
+off)
+	rm -f "$CONF"
+	printf 'off\n'
+	;;
+*)
+	printf 'usage: %s on|off|status\n' "$0" >&2
+	exit 2
+	;;
+esac

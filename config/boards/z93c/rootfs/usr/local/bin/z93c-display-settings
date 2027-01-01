@@ -1,0 +1,265 @@
+#!/usr/bin/python3
+# Z93C (Sunniwell) display resolution helper (GTK3)
+#
+# The built-in 23" LVDS panel has a fixed 1920x1080 timing and cannot lock to
+# lower physical modes.  Like the W600E5G eDP helper, we keep the panel timing
+# at 1920x1080 and change the logical desktop resolution with RandR output
+# scaling (`xrandr --scale`), so the panel never loses sync / black-screens.
+# The chosen resolution is saved in ~/.config/z93c-display.conf and restored
+# at every XFCE login by /usr/local/bin/z93c-display-apply.sh.
+# Default is always native 1920x1080 (scale 1x1).
+
+import os
+import re
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+CONF = os.path.expanduser("~/.config/z93c-display.conf")
+AUTOLOGIN_CONF = "/etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf"
+AUTOLOGIN_HELPER = "/usr/local/sbin/z93c-autologin-ctl"
+
+# (label, scale, logical width, logical height)
+RES_OPTS = [
+    ("1920x1080（原生，默认）", "1x1", 1920, 1080),
+    ("1600x900", "0.833333x0.833333", 1600, 900),
+    ("1366x768", "0.711458x0.711111", 1366, 768),
+    ("1280x720", "0.666667x0.666667", 1280, 720),
+    ("1024x768", "0.533333x0.711111", 1024, 768),
+    ("1024x576", "0.533333x0.533333", 1024, 576),
+    ("800x600", "0.416667x0.555556", 800, 600),
+    ("800x450", "0.416667x0.416667", 800, 450),
+]
+
+
+def xrandr(*args):
+    try:
+        p = subprocess.run(["xrandr", *args], capture_output=True, text=True, timeout=8)
+        return p.returncode, p.stdout, p.stderr.strip()
+    except Exception as e:  # noqa: BLE001
+        return 1, "", str(e)
+
+
+def find_lvds():
+    rc, out, _ = xrandr("--query")
+    if rc != 0:
+        return None, (0, 0)
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[1] == "connected" and f[0].startswith("LVDS"):
+            for tok in f[2:]:
+                m = re.match(r"^(\d+)x(\d+)(?:\+.*)?$", tok)
+                if m:
+                    return f[0], (int(m.group(1)), int(m.group(2)))
+            return f[0], (1920, 1080)
+    return None, (0, 0)
+
+
+def read_saved():
+    scale = "1x1"
+    res = "1920x1080"
+    if os.path.exists(CONF):
+        try:
+            with open(CONF, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("LVDS_SCALE="):
+                        scale = line.split("=", 1)[1]
+                    elif line.startswith("LVDS_RES="):
+                        res = line.split("=", 1)[1]
+        except OSError:
+            pass
+    return scale, res
+
+
+def save(scale, res):
+    try:
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        with open(CONF, "w", encoding="utf-8") as fh:
+            fh.write("# written by z93c-display-settings\n")
+            fh.write("LVDS_SCALE=%s\n" % scale)
+            fh.write("LVDS_RES=%s\n" % res)
+    except OSError:
+        pass
+
+
+def read_autologin_user():
+    try:
+        with open(AUTOLOGIN_CONF, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("autologin-user="):
+                    user = line.split("=", 1)[1].strip()
+                    if user:
+                        return user
+    except OSError:
+        pass
+    return None
+
+
+class DisplaySettings(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="屏幕分辨率 - Sunniwell Z93C")
+        self.set_border_width(14)
+        self.set_default_size(460, 360)
+        self.set_position(Gtk.WindowPosition.CENTER)
+
+        self.output, self.cur_dims = find_lvds()
+        self.cur_scale, self.cur_res = read_saved()
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(box)
+
+        title = Gtk.Label()
+        title.set_markup("<b>内屏分辨率（面板时序固定 1920x1080）</b>")
+        title.set_halign(Gtk.Align.START)
+        box.pack_start(title, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="分辨率："), False, False, 0)
+
+        self.combo = Gtk.ComboBoxText()
+        for i, (label, _scale, w, h) in enumerate(RES_OPTS):
+            self.combo.append(str(i), label)
+        self.combo.connect("changed", self.on_changed)
+        row.pack_start(self.combo, True, True, 0)
+
+        self.status = Gtk.Label()
+        self.status.set_line_wrap(True)
+        self.status.set_halign(Gtk.Align.START)
+        box.pack_start(self.status, False, False, 4)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        box.pack_start(sep, False, False, 6)
+
+        login_title = Gtk.Label()
+        login_title.set_markup("<b>登录选项</b>")
+        login_title.set_halign(Gtk.Align.START)
+        box.pack_start(login_title, False, False, 0)
+
+        self._login_loading = True
+        self.login_check = Gtk.CheckButton(label="开机自动登录进入桌面")
+        self.login_check.set_active(read_autologin_user() is not None)
+        box.pack_start(self.login_check, False, False, 0)
+        self.login_status = Gtk.Label()
+        self.login_status.set_line_wrap(True)
+        self.login_status.set_halign(Gtk.Align.START)
+        box.pack_start(self.login_status, False, False, 2)
+        self._update_login_status()
+        self._login_loading = False
+        self.login_check.connect("toggled", self.on_login_toggled)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_end(btns, False, False, 0)
+        self.default_btn = Gtk.Button(label="恢复默认 1920x1080")
+        self.default_btn.connect("clicked", self.on_default)
+        btns.pack_start(self.default_btn, False, False, 0)
+        self.apply_btn = Gtk.Button(label="应用")
+        self.apply_btn.connect("clicked", self.on_apply)
+        btns.pack_end(self.apply_btn, False, False, 0)
+
+        self.select_index()
+        if not self.output:
+            self.apply_btn.set_sensitive(False)
+            self.default_btn.set_sensitive(False)
+            self.status.set_text("未找到已连接的 LVDS 显示输出。")
+
+    def select_index(self):
+        # Prefer matching the saved logical resolution; fall back to current
+        # logical dimensions reported by xrandr, then native 1920x1080.
+        idx = None
+        for i, (_l, _s, w, h) in enumerate(RES_OPTS):
+            if "%dx%d" % (w, h) == self.cur_res:
+                idx = i
+                break
+        if idx is None:
+            for i, (_l, _s, w, h) in enumerate(RES_OPTS):
+                if (w, h) == tuple(self.cur_dims):
+                    idx = i
+                    break
+        if idx is None:
+            idx = 0
+        self.combo.set_active(idx)
+        self.status.set_text("当前：%s（原生 1920x1080 时序）" % RES_OPTS[idx][0])
+
+    def selected(self):
+        idx = self.combo.get_active()
+        return RES_OPTS[idx] if idx >= 0 else RES_OPTS[0]
+
+    def apply_scale(self, scale):
+        if not self.output:
+            return "未找到 LVDS 输出"
+        # Reset scale first so RandR can change layout cleanly (avoids BadMatch).
+        xrandr("--output", self.output, "--scale", "1x1")
+        rc, _out, err = xrandr(
+            "--output", self.output, "--mode", "1920x1080",
+            "--primary", "--scale", scale,
+        )
+        if rc != 0:
+            # Best effort restore native.
+            xrandr("--output", self.output, "--mode", "1920x1080", "--scale", "1x1")
+            return err or "xrandr 设置失败"
+        return None
+
+    def on_changed(self, _widget):
+        _label, _scale, w, h = self.selected()
+        self.status.set_text("选择 %dx%d（面板时序保持 1920x1080），点击「应用」生效。" % (w, h))
+
+    def on_default(self, _widget):
+        self.combo.set_active(0)
+        self.status.set_text("已选择原生 1920x1080，点击「应用」生效。")
+
+    def _update_login_status(self):
+        user = read_autologin_user()
+        if user:
+            self.login_status.set_text("已开启：重启后自动登录 %s 进入桌面。" % user)
+        else:
+            self.login_status.set_text("已关闭：重启后显示登录界面。")
+
+    def on_login_toggled(self, widget):
+        if self._login_loading:
+            return
+        action = "on" if widget.get_active() else "off"
+        try:
+            proc = subprocess.run(
+                ["sudo", "-n", AUTOLOGIN_HELPER, action],
+                capture_output=True, text=True, timeout=10,
+            )
+        except Exception as exc:  # noqa: BLE001
+            proc = None
+            err = str(exc)
+        if proc is None or proc.returncode != 0:
+            if proc is not None:
+                err = (proc.stderr or proc.stdout or "").strip()
+            self._login_loading = True
+            widget.set_active(not widget.get_active())
+            self._login_loading = False
+            self.login_status.set_text("修改自动登录失败：%s" % (err or "权限不足"))
+            return
+        self._update_login_status()
+
+    def on_apply(self, _widget):
+        label, scale, w, h = self.selected()
+        err = self.apply_scale(scale)
+        if err:
+            self.status.set_text("应用失败：%s" % err)
+            return
+        save(scale, "%dx%d" % (w, h))
+        self.cur_scale, self.cur_res = scale, "%dx%d" % (w, h)
+        self.status.set_text("已应用：%s" % label)
+
+
+def main():
+    win = DisplaySettings()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

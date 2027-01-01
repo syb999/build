@@ -1,0 +1,28 @@
+--- a/drivers/devfreq/devfreq.c
++++ b/drivers/devfreq/devfreq.c
+@@ -1293,6 +1293,12 @@
+ 		int ret = 0;
+ 		struct device *dev = devfreq->dev.parent;
+ 
++		/* A devfreq device can be left with governor == NULL after
++		 * devfreq_remove_governor() on a failed/unbound driver.
++		 * Skip it instead of dereferencing NULL. */
++		if (!devfreq->governor)
++			continue;
++
+ 		if (!strncmp(devfreq->governor->name, governor->name,
+ 			     DEVFREQ_NAME_LEN)) {
+ 			/* The following should never occur */
+@@ -1381,6 +1387,12 @@
+ 		int ret;
+ 		struct device *dev = devfreq->dev.parent;
+ 
++		/* A devfreq device can be left with governor == NULL after
++		 * devfreq_remove_governor() on a failed/unbound driver.
++		 * Skip it instead of dereferencing NULL. */
++		if (!devfreq->governor)
++			continue;
++
+ 		if (!strncmp(devfreq->governor->name, governor->name,
+ 			     DEVFREQ_NAME_LEN)) {
+ 			/* we should have a devfreq governor! */

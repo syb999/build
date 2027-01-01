@@ -1,0 +1,12 @@
+[Unit]
+Description=Z93C audio route and shared volume persistence
+After=pulseaudio.service
+Wants=pulseaudio.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/z93c-audio-route.sh
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

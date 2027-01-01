@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Sunniwell Z93C 刷机工具
+Name[en]=Sunniwell Z93C Flasher
+Comment=写入 U 盘/TF 卡、TTL(1500000) 引导到 U 盘启动并安全写入一体机 eMMC
+Comment[en]=Write USB/TF card, TTL-boot it (1500000), and safely install to Sunniwell Z93C eMMC
+Exec=/usr/bin/sunniwell-z93c-flasher %F
+Icon=sunniwell-z93c-flasher
+Terminal=false
+Categories=Utility;
+Keywords=Sunniwell;Z93C;ARMBIAN;flasher;刷机;eMMC;
+StartupNotify=true
+StartupWMClass=sunniwell-z93c-flasher

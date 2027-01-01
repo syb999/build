@@ -1,0 +1,1 @@
+%sudo ALL=(root) NOPASSWD: /usr/local/sbin/z93c-autologin-ctl on, /usr/local/sbin/z93c-autologin-ctl off, /usr/local/sbin/z93c-autologin-ctl status

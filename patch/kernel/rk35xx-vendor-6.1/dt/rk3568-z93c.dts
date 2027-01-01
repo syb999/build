@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Z93C (RK3568B2, 4GB LPDDR4, 32GB eMMC) Armbian board DTS
+ * based on Rockchip RK3568 EVB1 DDR4 V10 BSP 6.1 device tree + vendor DTS
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+#include <dt-bindings/pwm/pwm.h>
+#include <dt-bindings/display/media-bus-format.h>
+#include <dt-bindings/power/rk3568-power.h>
+#include <dt-bindings/clock/rk3568-cru.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include "rk3568-evb1-ddr4-v10.dtsi"
+#include "rk3568-linux.dtsi"
+
+&chosen {
+	/delete-property/ bootargs;
+};
+
+/ {
+	model = "Z93C RK3568B2";
+	compatible = "sunniwell,z93c", "rockchip,rk3568-evb1-ddr4-v10", "rockchip,rk3568";
+
+	/* Vendor panel: dual-channel LVDS 1920x1080 @ 60Hz. */
+	panel_lvds: panel-lvds {
+		status = "okay";
+		compatible = "simple-panel";
+		backlight = <&backlight>;
+		enable-delay-ms = <3000>;
+		prepare-delay-ms = <20>;
+		unprepare-delay-ms = <20>;
+		disable-delay-ms = <20>;
+		bus-format = <MEDIA_BUS_FMT_RGB888_1X7X4_SPWG>;
+		width-mm = <509>;
+		height-mm = <286>;
+		enable-gpios = <&gpio3 RK_PC1 GPIO_ACTIVE_HIGH>;
+
+		display-timings {
+			native-mode = <&panel_lvds_timing>;
+
+			panel_lvds_timing: timing0 {
+				clock-frequency = <148500000>;
+				hactive = <1920>;
+				vactive = <1080>;
+				hback-porch = <100>;
+				hfront-porch = <160>;
+				hsync-len = <20>;
+				vback-porch = <20>;
+				vfront-porch = <10>;
+				vsync-len = <15>;
+				hsync-active = <0>;
+				vsync-active = <0>;
+				de-active = <0>;
+				pixelclk-active = <0>;
+			};
+		};
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				dual-lvds-even-pixels;
+				panel_in_lvds0: endpoint {
+					remote-endpoint = <&lvds0_out_panel>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				dual-lvds-odd-pixels;
+				panel_in_lvds1: endpoint {
+					remote-endpoint = <&lvds1_out_panel>;
+				};
+			};
+		};
+	};
+
+	/* Z93C audio card follows the vendor Android order:
+	 *   dai-link@0 = rk817 codec (headphone, ALSA PCM device 0)
+	 *   dai-link@1 = dummy HT5010 DAC (speakers, PCM device 1)
+	 * Earlier we had swapped these links, which broke headphone playback:
+	 * the real codec must be the primary link (PCM0).  The HT5010 is fed
+	 * from the shared I2S1 SDO lane when SDO0/SDO1 are both routed from
+	 * PATH0, so speakers and headphones can sound together. */
+	ht5010_codec: ht5010-codec {
+		status = "okay";
+		compatible = "rockchip,dummy-codec";
+		#sound-dai-cells = <0>;
+		clocks = <&cru I2S1_MCLKOUT>;
+		clock-names = "mclk";
+		assigned-clocks = <&cru I2S1_MCLKOUT>, <&cru I2S1_MCLK_TX_IOE>;
+		assigned-clock-rates = <12288000>;
+		assigned-clock-parents = <&cru I2S1_MCLKOUT_TX>, <&cru I2S1_MCLKOUT_TX>;
+	};
+
+	rk809_ht5010_sound: rk809-ht5010-sound {
+		status = "okay";
+		compatible = "simple-audio-card";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,name = "Z93C-SPEAKER";
+		simple-audio-card,mclk-fs = <256>;
+
+		simple-audio-card,dai-link@0 {
+			format = "i2s";
+
+			cpu {
+				sound-dai = <&i2s1_8ch>;
+			};
+
+			codec {
+				sound-dai = <&rk809_codec 0>;
+			};
+		};
+
+		simple-audio-card,dai-link@1 {
+			format = "i2s";
+
+			cpu {
+				sound-dai = <&i2s1_8ch>;
+			};
+
+			codec {
+				sound-dai = <&ht5010_codec>;
+			};
+		};
+	};
+
+	/* USB-A port VBUS switches (vendor vcc5v0_usb2_h2..h5). */
+	vcc5v0_usb2_h2: vcc5v0-usb2-h2 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_usb2_h2";
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio3 RK_PA6 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_usb_h2_en>;
+	};
+
+	vcc5v0_usb2_h3: vcc5v0-usb2-h3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_usb2_h3";
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio3 RK_PA7 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_usb_h3_en>;
+	};
+
+	vcc5v0_usb2_h4: vcc5v0-usb2-h4 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_usb2_h4";
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio3 RK_PB0 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_usb_h4_en>;
+	};
+
+	vcc5v0_usb2_h5: vcc5v0-usb2-h5 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_usb2_h5";
+		regulator-always-on;
+		regulator-boot-on;
+		enable-active-high;
+		gpio = <&gpio3 RK_PB1 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc5v0_usb>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_usb_h5_en>;
+	};
+};
+
+&pinctrl {
+	z93c {
+		z93c_usb_host_en: z93c-usb-host-en {
+			rockchip,pins = <0 RK_PC7 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_usb_otg_en: z93c-usb-otg-en {
+			rockchip,pins = <2 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_usb_h2_en: z93c-usb-h2-en {
+			rockchip,pins = <3 RK_PA6 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_usb_h3_en: z93c-usb-h3-en {
+			rockchip,pins = <3 RK_PA7 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_usb_h4_en: z93c-usb-h4-en {
+			rockchip,pins = <3 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_usb_h5_en: z93c-usb-h5-en {
+			rockchip,pins = <3 RK_PB1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_wifi_rst: z93c-wifi-rst {
+			rockchip,pins = <2 RK_PB1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_panel_en: z93c-panel-en {
+			rockchip,pins = <3 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_bl_en: z93c-bl-en {
+			rockchip,pins = <3 RK_PB4 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_bt_rts: z93c-bt-rts {
+			rockchip,pins = <2 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_gmac1_rst: z93c-gmac1-rst {
+			rockchip,pins = <0 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_hdmiin: z93c-hdmiin {
+			rockchip,pins =
+				<3 RK_PB2 RK_FUNC_GPIO &pcfg_pull_none>,
+				<3 RK_PB3 RK_FUNC_GPIO &pcfg_pull_none>,
+				<0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+		z93c_hp_det: z93c-hp-det {
+			rockchip,pins = <0 RK_PC3 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+/* Panel backlight: pwm10, active-low enable on GPIO3_PB4. */
+&backlight {
+	status = "okay";
+	pwms = <&pwm10 0 500000 0>;
+	brightness-levels = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255>;
+	default-brightness-level = <120>;
+	enable-gpios = <&gpio3 RK_PB4 GPIO_ACTIVE_LOW>;
+};
+
+&backlight1 {
+	status = "disabled";
+};
+
+&pwm10 {
+	status = "okay";
+};
+
+&pwm4 {
+	status = "disabled";
+};
+
+&pwm5 {
+	status = "disabled";
+};
+
+/* Display routing: LVDS panel on VP1, HDMI on VP0. */
+&dsi0 {
+	status = "disabled";
+};
+
+&dsi1 {
+	status = "disabled";
+};
+
+&edp {
+	status = "disabled";
+};
+
+&edp_phy {
+	status = "disabled";
+};
+
+&route_dsi0 {
+	status = "disabled";
+};
+
+&route_dsi1 {
+	status = "disabled";
+};
+
+&route_edp {
+	status = "disabled";
+};
+
+&route_rgb {
+	status = "disabled";
+};
+
+&route_hdmi {
+	status = "okay";
+	connect = <&vp0_out_hdmi>;
+};
+
+&route_lvds {
+	status = "okay";
+	connect = <&vp1_out_lvds>;
+	/* Keep U-Boot's active LVDS output/logo across kernel DRM handoff.
+	 * Values mirror the vendor DTB: 1920x1080@60, flags 0x0a (NHSYNC|NVSYNC),
+	 * drm-logo reserved memory offset 0x7eb000 (1280x720x24bpp).  Without
+	 * these video,* properties rockchip_drm_show_logo cannot match the
+	 * panel mode, drops the U-Boot display state, and the panel falls back
+	 * to its colour-bar self-test pattern. */
+	cubic_lut,offset = <0x2000>;
+	overscan,bottom_margin = <100>;
+	overscan,top_margin = <100>;
+	overscan,right_margin = <100>;
+	overscan,left_margin = <100>;
+	video,aspect_ratio = <0>;
+	video,flags = <0x0a>;
+	video,vrefresh = <60>;
+	video,crtc_vsync_end = <1105>;
+	video,crtc_hsync_end = <2100>;
+	video,vdisplay = <1080>;
+	video,hdisplay = <1920>;
+	video,clock = <148500>;
+	logo,ymirror = <0>;
+	logo,bpp = <24>;
+	logo,height = <720>;
+	logo,width = <1280>;
+	logo,offset = <0x7eb000>;
+	logo,mode = "fullscreen";
+};
+
+&lvds {
+	status = "okay";
+	/* Vendor U-Boot only recognizes the unprefixed "dual-channel"
+	 * property when configuring its logo display; the Linux driver accepts
+	 * both names.  Keep both: without "dual-channel" U-Boot drives only
+	 * LVDS0, the dual-channel panel never locks, and it shows its self-test
+	 * colour bars instead of the boot logo until the kernel takes over. */
+	dual-channel;
+	rockchip,dual-channel;
+
+	ports {
+		port@1 {
+			reg = <1>;
+			lvds0_out_panel: endpoint {
+				remote-endpoint = <&panel_in_lvds0>;
+			};
+		};
+	};
+};
+
+&lvds1 {
+	status = "okay";
+
+	ports {
+		port@1 {
+			reg = <1>;
+			lvds1_out_panel: endpoint {
+				remote-endpoint = <&panel_in_lvds1>;
+			};
+		};
+	};
+};
+
+&lvds0_in_vp1 {
+	status = "okay";
+};
+
+&lvds0_in_vp2 {
+	status = "disabled";
+};
+
+&lvds1_in_vp1 {
+	status = "okay";
+};
+
+&lvds1_in_vp2 {
+	status = "disabled";
+};
+
+&rgb_in_vp2 {
+	status = "disabled";
+};
+
+&video_phy0 {
+	status = "okay";
+};
+
+&video_phy1 {
+	status = "okay";
+};
+
+/* HDMI-in (second HDMI port, capture only): LT6911UXC on i2c1@0x2b,
+ * MIPI CSI-2 4-lane -> csi2-dphy0 endpoint@1 -> rkisp_vir0.
+ * Confirmed by vendor Android boot log: LT6911UXC chip id 0x417, and
+ * hdmiin pinctrl uses GPIO3_PB2/PB3 + GPIO0_PB0.  Do not enable the
+ * LT6911UXE or RK628-csi nodes: they share the same pins/address and the
+ * EVB probe conflict in the vendor log. */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	lt6911uxc: lt6911uxc@2b {
+		compatible = "lontium,lt6911uxc";
+		status = "okay";
+		reg = <0x2b>;
+		clocks = <&xvclk_lt6911>;
+		clock-names = "xvclk";
+		power-domains = <&power RK3568_PD_VI>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_hdmiin>;
+		interrupt-parent = <&gpio3>;
+		interrupts = <RK_PB2 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&gpio3 RK_PB3 GPIO_ACTIVE_LOW>;
+		plugin-det-gpios = <&gpio0 RK_PB0 GPIO_ACTIVE_HIGH>;
+		rockchip,camera-module-index = <0>;
+		rockchip,camera-module-facing = "back";
+		rockchip,camera-module-name = "LT6911UXC";
+		rockchip,camera-module-lens-name = "NC";
+
+		port {
+			lt6911uxc_out: endpoint {
+				remote-endpoint = <&mipi_in_ucam0>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};
+
+&mipi_in_ucam0 {
+	remote-endpoint = <&lt6911uxc_out>;
+};
+
+&i2c4 {
+	status = "disabled";
+};
+
+&i2c5 {
+	status = "disabled";
+};
+
+&csi2_dphy0 {
+	status = "okay";
+};
+
+&csi2_dphy_hw {
+	status = "okay";
+};
+
+&rkisp {
+	status = "okay";
+};
+
+&rkisp_mmu {
+	status = "okay";
+};
+
+&rkisp_vir0 {
+	status = "okay";
+};
+
+&pcie3x2 {
+	status = "disabled";
+};
+
+&pcie30phy {
+	status = "disabled";
+};
+
+&sata2 {
+	status = "disabled";
+};
+
+&sfc {
+	status = "disabled";
+};
+
+&vcc_camera {
+	status = "disabled";
+};
+
+&vcc3v3_vga {
+	status = "disabled";
+};
+
+&vcc3v3_lcd0_n {
+	status = "disabled";
+};
+
+&vcc3v3_lcd1_n {
+	status = "disabled";
+};
+
+&vcc3v3_pcie {
+	status = "disabled";
+};
+
+/* Ethernet: only gmac1 + RTL8211F PHY, reset on GPIO0_PC1. */
+&gmac0 {
+	status = "disabled";
+};
+
+&gmac1 {
+	status = "okay";
+	/* RTL8211F at 100 Mb/s on this board needs BOTH the PHY-side delays
+	 * (PHY 0xd08/0x11 bit8, 0x15 bit3) and the MAC-side delays below;
+	 * with only one side enabled the link comes up at 100 Mb/s but
+	 * transmitted frames never reach the switch (DHCP times out).  Verified
+	 * live: MAC tx=0x4f/rx=0x26 plus PHY delay bits -> DHCP reply received
+	 * immediately.
+	 *
+	 * IMPORTANT: phy-mode must stay "rgmii" (not "rgmii-id") for the
+	 * vendor U-Boot's gmac_rockchip driver: with "rgmii-id" U-Boot fails
+	 * to probe the GMAC ("Net: No ethernet found") and the flasher's
+	 * TFTP network boot fails.  The kernel enables the PHY-side delays
+	 * via the "realtek,rgmii-delays" property on &rgmii_phy1 (kernel
+	 * patch 008); MAC-side tx_delay/rx_delay are applied by dwmac-rk's
+	 * PHY_INTERFACE_MODE_RGMII path.
+	 * 1000 Mb/s TX is unreliable, so &rgmii_phy1 is capped at 100 Mb/s
+	 * below and the board runs 100 Mb/s full duplex. */
+	phy-mode = "rgmii";
+	/* Vendor U-Boot's dwmac/eqos driver reads max-speed from the controller
+	 * node (kernel reads it from the PHY node below).  Keep both: U-Boot
+	 * must never advertise 1000 Mb/s here because 1G TX is unreliable. */
+	max-speed = <100>;
+	tx_delay = <0x4f>;
+	rx_delay = <0x26>;
+	clock_in_out = "output";
+
+	snps,reset-gpio = <&gpio0 RK_PC1 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 20000 100000>;
+	phy-handle = <&rgmii_phy1>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&gmac1m1_miim
+		     &gmac1m1_tx_bus2
+		     &gmac1m1_rx_bus2
+		     &gmac1m1_rgmii_clk
+		     &gmac1m1_rgmii_bus
+		     &z93c_gmac1_rst>;
+};
+
+/* This board's 1000 Mb/s RGMII TX path is unreliable (link up + RX works,
+ * but transmitted frames never reach the wire; 100 Mb/s works and obtains
+ * DHCP).  User decision: run eth0 at 100 Mb/s so DHCP works out of the box. */
+&rgmii_phy1 {
+	max-speed = <100>;
+	/* enable RTL8211F PHY TX/RX 2ns delays while phy-mode is "rgmii" */
+	realtek,rgmii-delays;
+};
+
+/* USB: both DWC3 controllers are host; vendor USB-A VBUS GPIOs. */
+&vcc5v0_host {
+	gpio = <&gpio0 RK_PC7 GPIO_ACTIVE_HIGH>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&z93c_usb_host_en>;
+};
+
+&vcc5v0_otg {
+	regulator-always-on;
+	regulator-boot-on;
+	gpio = <&gpio2 RK_PA2 GPIO_ACTIVE_HIGH>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&z93c_usb_otg_en>;
+};
+
+&usbdrd_dwc3 {
+	dr_mode = "host";
+	/delete-property/ extcon;
+	snps,xhci-trb-ent-quirk;
+};
+
+&usbhost_dwc3 {
+	dr_mode = "host";
+	snps,xhci-trb-ent-quirk;
+};
+
+&u2phy0_host {
+	phy-supply = <&vcc5v0_host>;
+	status = "okay";
+};
+
+&u2phy0_otg {
+	vbus-supply = <&vcc5v0_otg>;
+	status = "okay";
+};
+
+&u2phy1_host {
+	phy-supply = <&vcc5v0_host>;
+	status = "okay";
+};
+
+&u2phy1_otg {
+	phy-supply = <&vcc5v0_host>;
+	status = "okay";
+};
+
+&usb2phy0 {
+	status = "okay";
+};
+
+&usb2phy1 {
+	status = "okay";
+};
+
+&usb_host0_ehci {
+	status = "okay";
+};
+
+&usb_host0_ohci {
+	status = "okay";
+};
+
+&usb_host1_ehci {
+	status = "okay";
+};
+
+&usb_host1_ohci {
+	status = "okay";
+};
+
+/* WiFi RTL8822CS on SDIO (sdmmc1), reset GPIO2_PB1 active-low. */
+&sdmmc0 {
+	status = "disabled";
+};
+
+&sdmmc2 {
+	status = "disabled";
+};
+
+&sdio_pwrseq {
+	status = "okay";
+	clocks = <&rk809 1>;
+	clock-names = "ext_clock";
+	pinctrl-names = "default";
+	pinctrl-0 = <&z93c_wifi_rst>;
+	post-power-on-delay-ms = <200>;
+	reset-gpios = <&gpio2 RK_PB1 GPIO_ACTIVE_LOW>;
+};
+
+&sdmmc1 {
+	status = "okay";
+	/* RTL8822CS SDIO: mainline dw_mmc UHS SDR104 tries a 1.8V switch and
+	 * randomly fails with CMD11 timeout / "card claims to support voltages
+	 * below defined range" (no vqmmc regulator), leaving wlan0 missing.
+	 * 50 MHz high-speed avoids the UHS voltage switch (same fix as the
+	 * W600E5G SDIO WiFi) and the card is detected reliably every boot. */
+	supports-sdio;
+	max-frequency = <50000000>;
+	bus-width = <4>;
+	disable-wp;
+	cap-sd-highspeed;
+	keep-power-in-suspend;
+	non-removable;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmmc1_bus4 &sdmmc1_clk &sdmmc1_cmd>;
+	rockchip,default-sample-phase = <90>;
+};
+
+&wireless_wlan {
+	status = "disabled";
+};
+
+&wireless_bluetooth {
+	status = "okay";
+	compatible = "bluetooth-platdata";
+	clocks = <&rk809 1>;
+	clock-names = "ext_clock";
+	uart_rts_gpios = <&gpio2 RK_PB5 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default", "rts_gpio";
+	pinctrl-0 = <&z93c_bt_rts>;
+	pinctrl-1 = <&z93c_bt_rts>;
+	BT,reset_gpio = <&gpio2 RK_PB7 GPIO_ACTIVE_HIGH>;
+	BT,wake_gpio = <&gpio2 RK_PC1 GPIO_ACTIVE_HIGH>;
+	BT,wake_host_irq = <&gpio2 RK_PC0 GPIO_ACTIVE_HIGH>;
+};
+
+/* Front panel 4 ADC keys (5th is PMIC power key).  The EVB1 thresholds are a
+ * different resistor ladder and never match this board; use the Z93C vendor
+ * voltage windows (converted to the single threshold the mainline adc-keys
+ * driver supports): menu ~39 mV, left ~278 mV, right ~542 mV, exit ~935 mV.
+ * Raw SARADC values measured on hardware: 22, 157, 308, 531 (10-bit, idle 1023). */
+&adc_keys {
+	keyup-threshold-microvolt = <1800000>;
+	poll-interval = <100>;
+
+	/delete-node/ vol-up-key;
+	/delete-node/ vol-down-key;
+	/delete-node/ menu-key;
+	/delete-node/ back-key;
+
+	key-menu {
+		label = "menu";
+		linux,code = <KEY_MENU>;
+		press-threshold-microvolt = <48340>;
+	};
+
+	key-left {
+		label = "left";
+		linux,code = <KEY_LEFT>;
+		press-threshold-microvolt = <272461>;
+	};
+
+	key-right {
+		label = "right";
+		linux,code = <KEY_RIGHT>;
+		press-threshold-microvolt = <545421>;
+	};
+
+	key-exit {
+		label = "exit";
+		linux,code = <KEY_ESC>;
+		press-threshold-microvolt = <931640>;
+	};
+};
+
+/* Audio: vendor-style simple-card with RK809 (SDO0) + HT5010 DAC (SDO1).
+ * The base EVB1 multicodecs card only exposes RK809 and has no speaker. */
+&rk809_sound {
+	status = "disabled";
+};
+
+&i2s1_8ch {
+	/* mclk is owned by rk809_codec (i2s1m0_mclk); adding it here causes a
+	 * gpio1-2 pin conflict and makes the simple-card deferred-probe.
+	 * sdo1 feeds the external HT5010 DAC that drives the speakers. */
+	pinctrl-0 = <&i2s1m0_sclktx
+		     &i2s1m0_lrcktx
+		     &i2s1m0_sdi0
+		     &i2s1m0_sdo0
+		     &i2s1m0_sdo1>;
+};
+
+/* Status LEDs from vendor DTS. */
+&leds {
+	/delete-node/ work;
+
+	power_led_red {
+		gpios = <&gpio0 RK_PC4 GPIO_ACTIVE_LOW>;
+		linux,default-trigger = "none";
+		default-state = "off";
+		retain-state-suspended;
+	};
+
+	power_led_green {
+		gpios = <&gpio0 RK_PC0 GPIO_ACTIVE_LOW>;
+		linux,default-trigger = "none";
+		default-state = "on";
+		retain-state-suspended;
+	};
+};
+
+
+/* VOP2 IOMMU must be in the VO power domain or the LVDS output can stay
+ * black with "Failed to attach iommu device" (same RK356x VOP fix). */
+&vop_mmu {
+	status = "okay";
+	power-domains = <&power RK3568_PD_VO>;
+};
+
+/ {
+	/* 24 MHz clock for the LT6911UXC HDMI-in bridge (vendor external-camera-clock). */
+	xvclk_lt6911: external-camera-clock {
+		compatible = "fixed-clock";
+		clock-frequency = <24000000>;
+		clock-output-names = "CLK_CAMERA_24MHZ";
+		#clock-cells = <0>;
+	};
+
+	/* Headphone jack detect on GPIO0_PC3, same as vendor rk-headset.
+	 * Measured raw level is HIGH when the headphone is plugged, so use
+	 * GPIO_ACTIVE_HIGH (vendor flag 0). */
+	rk_headset: rk-headset {
+		compatible = "rockchip_headset";
+		headset_gpio = <&gpio0 RK_PC3 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z93c_hp_det>;
+		status = "okay";
+	};
+};

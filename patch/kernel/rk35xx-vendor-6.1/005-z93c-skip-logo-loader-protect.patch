@@ -1,0 +1,30 @@
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_logo.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_logo.c
+@@ -4,6 +4,7 @@
+  * Author: Sandy Huang <hjc@rock-chips.com>
+  */
+ #include <linux/memblock.h>
++#include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/of_platform.h>
+ #include <linux/clk.h>
+@@ -1051,6 +1052,19 @@
+ 	struct drm_crtc *crtc;
+ 	int ret, i;
+ 
++	/*
++	 * Z93C: U-Boot leaves VOP2 running with its logo, but the BSP's
++	 * loader-protect takeover never programs the VOP2 output/MMU path;
++	 * vblank times out and the LVDS panel stays in its self-test colour
++	 * pattern.  Use the normal DRM modeset path instead, which fully
++	 * programs VOP2, LVDS and the panel.
++	 */
++	if (of_machine_is_compatible("sunniwell,z93c")) {
++		dev_info(drm_dev->dev,
++			 "Z93C: skip logo loader-protect, use normal DRM modeset\n");
++		return;
++	}
++
+ 	root = of_get_child_by_name(np, "route");
+ 	if (!root) {
+ 		dev_warn(drm_dev->dev, "failed to parse resources for logo display\n");
