@@ -1,0 +1,296 @@
+#!/usr/bin/python3
+# Z93C (Sunniwell) user management page (GTK3).
+# Edit regular-user display name / password and set boot auto-login.
+
+import pwd
+import subprocess
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+AUTOLOGIN_HELPER = "/usr/local/sbin/z93c-autologin-ctl"
+USER_HELPER = "/usr/local/sbin/z93c-user-ctl"
+BAD_SHELLS = ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
+
+
+def list_users():
+    users = []
+    for pw in pwd.getpwall():
+        if not (1000 <= pw.pw_uid < 60000):
+            continue
+        if pw.pw_shell in BAD_SHELLS:
+            continue
+        gecos = (pw.pw_gecos or "").split(",", 1)[0].strip()
+        users.append((pw.pw_name, gecos, pw.pw_uid))
+    users.sort(key=lambda item: item[2])
+    return users
+
+
+def run_helper(*args, input_text=None):
+    try:
+        return subprocess.run(
+            ["sudo", "-n", *args],
+            input=input_text, capture_output=True, text=True, timeout=10,
+        )
+    except Exception as exc:  # noqa: BLE001
+        class Failed:
+            returncode = 1
+            stdout = ""
+            stderr = str(exc)
+        return Failed()
+
+
+def read_autologin():
+    res = run_helper(AUTOLOGIN_HELPER, "status")
+    if res.returncode != 0:
+        return None, (res.stderr or res.stdout or "查询失败").strip()
+    out = (res.stdout or "").strip()
+    if out.startswith("on "):
+        return out.split(None, 1)[1].strip(), None
+    return None, None
+
+
+class UserSettings(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="用户管理 - Sunniwell Z93C")
+        self.set_border_width(14)
+        self.set_default_size(520, 480)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.users = []
+        self._loading = False
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(box)
+
+        title = Gtk.Label()
+        title.set_markup("<b>用户信息</b>")
+        title.set_halign(Gtk.Align.START)
+        box.pack_start(title, False, False, 0)
+
+        # ---- user selector ----
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="用户："), False, False, 0)
+        self.user_combo = Gtk.ComboBoxText()
+        row.pack_start(self.user_combo, True, True, 0)
+        self.user_combo.connect("changed", self.on_user_changed)
+
+        # ---- display name ----
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="显示名称："), False, False, 0)
+        self.gecos_entry = Gtk.Entry()
+        row.pack_start(self.gecos_entry, True, True, 0)
+        self.save_name_btn = Gtk.Button(label="保存名称")
+        self.save_name_btn.connect("clicked", self.on_save_name)
+        row.pack_start(self.save_name_btn, False, False, 0)
+        self.name_status = Gtk.Label()
+        self.name_status.set_line_wrap(True)
+        self.name_status.set_halign(Gtk.Align.START)
+        box.pack_start(self.name_status, False, False, 0)
+
+        # ---- password ----
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="新密码："), False, False, 0)
+        self.pw_entry = Gtk.Entry()
+        self.pw_entry.set_visibility(False)
+        row.pack_start(self.pw_entry, True, True, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="确认密码："), False, False, 0)
+        self.pw2_entry = Gtk.Entry()
+        self.pw2_entry.set_visibility(False)
+        row.pack_start(self.pw2_entry, True, True, 0)
+        self.pw_btn = Gtk.Button(label="修改密码")
+        self.pw_btn.connect("clicked", self.on_change_password)
+        row.pack_start(self.pw_btn, False, False, 0)
+        self.pw_status = Gtk.Label()
+        self.pw_status.set_line_wrap(True)
+        self.pw_status.set_halign(Gtk.Align.START)
+        box.pack_start(self.pw_status, False, False, 0)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        box.pack_start(sep, False, False, 6)
+
+        # ---- login options ----
+        login_title = Gtk.Label()
+        login_title.set_markup("<b>登录选项</b>")
+        login_title.set_halign(Gtk.Align.START)
+        box.pack_start(login_title, False, False, 0)
+
+        self.autologin_check = Gtk.CheckButton(label="开机自动登录进入桌面")
+        box.pack_start(self.autologin_check, False, False, 0)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.pack_start(row, False, False, 0)
+        row.pack_start(Gtk.Label(label="自动登录用户："), False, False, 0)
+        self.autologin_combo = Gtk.ComboBoxText()
+        row.pack_start(self.autologin_combo, True, True, 0)
+
+        self.autologin_status = Gtk.Label()
+        self.autologin_status.set_line_wrap(True)
+        self.autologin_status.set_halign(Gtk.Align.START)
+        box.pack_start(self.autologin_status, False, False, 2)
+
+        self.refresh_users()
+        self.refresh_autologin()
+        self.autologin_check.connect("toggled", self.on_autologin_toggled)
+        self.autologin_combo.connect("changed", self.on_autologin_user_changed)
+
+    def refresh_users(self, select=None):
+        self._loading = True
+        keep = select or self.selected_user()
+        prev_auto = self.autologin_combo.get_active_id()
+        self.users = list_users()
+        self.user_combo.remove_all()
+        self.autologin_combo.remove_all()
+        names = []
+        for name, gecos, _uid in self.users:
+            label = "%s (%s)" % (name, gecos) if gecos else name
+            self.user_combo.append(name, label)
+            self.autologin_combo.append(name, label)
+            names.append(name)
+        idx = 0
+        for i, (name, _g, _u) in enumerate(self.users):
+            if name == keep:
+                idx = i
+                break
+        if self.users:
+            self.user_combo.set_active(idx)
+            if prev_auto in names:
+                self.autologin_combo.set_active_id(prev_auto)
+            else:
+                self.autologin_combo.set_active(idx)
+        self._loading = False
+        self.on_user_changed(self.user_combo)
+
+    def selected_user(self):
+        u = self.user_combo.get_active_id()
+        if u:
+            return u
+        return self.users[0][0] if self.users else None
+
+    def selected_autologin_user(self):
+        u = self.autologin_combo.get_active_id()
+        if u:
+            return u
+        return self.selected_user()
+
+    def on_user_changed(self, _widget=None):
+        if self._loading:
+            return
+        user = self.selected_user()
+        for name, gecos, _uid in self.users:
+            if name == user:
+                self.gecos_entry.set_text(gecos)
+                self.name_status.set_text("")
+                self.pw_status.set_text("")
+                break
+
+    def on_save_name(self, _widget):
+        user = self.selected_user()
+        if not user:
+            return
+        name = self.gecos_entry.get_text().strip()
+        res = run_helper(USER_HELPER, "set-gecos", user, name)
+        if res.returncode != 0:
+            self.name_status.set_text("保存失败：%s" % ((res.stderr or res.stdout or "权限不足").strip()))
+            return
+        self.refresh_users(select=user)
+        self.refresh_autologin()
+        self.name_status.set_text("已保存显示名称。")
+
+    def on_change_password(self, _widget):
+        user = self.selected_user()
+        if not user:
+            return
+        pw = self.pw_entry.get_text()
+        pw2 = self.pw2_entry.get_text()
+        if not pw:
+            self.pw_status.set_text("请输入新密码。")
+            return
+        if pw != pw2:
+            self.pw_status.set_text("两次输入的密码不一致。")
+            return
+        res = run_helper(USER_HELPER, "set-password", user, input_text=pw + "\n")
+        if res.returncode != 0:
+            self.pw_status.set_text("修改失败：%s" % ((res.stderr or res.stdout or "权限不足").strip()))
+            return
+        self.pw_entry.set_text("")
+        self.pw2_entry.set_text("")
+        self.pw_status.set_text("密码已修改。")
+
+    def refresh_autologin(self):
+        self._loading = True
+        user, err = read_autologin()
+        if err:
+            self.autologin_status.set_text("读取自动登录状态失败：%s" % err)
+        enabled = user is not None
+        self.autologin_check.set_active(enabled)
+        if user:
+            found = False
+            for i, (name, _g, _u) in enumerate(self.users):
+                if name == user:
+                    self.autologin_combo.set_active(i)
+                    found = True
+                    break
+            if not found:
+                self.autologin_combo.append(user, user)
+                self.autologin_combo.set_active_id(user)
+        if err:
+            pass
+        elif enabled:
+            self.autologin_status.set_text("已开启：重启后自动登录 %s 进入桌面。" % user)
+        else:
+            self.autologin_status.set_text("已关闭：重启后显示登录界面。")
+        self._loading = False
+
+    def apply_autologin(self):
+        if self._loading:
+            return
+        if not self.autologin_check.get_active():
+            res = run_helper(AUTOLOGIN_HELPER, "off")
+            want = None
+        else:
+            user = self.selected_autologin_user()
+            if not user:
+                self._loading = True
+                self.autologin_check.set_active(False)
+                self._loading = False
+                return
+            res = run_helper(AUTOLOGIN_HELPER, "on", user)
+            want = user
+        if res.returncode != 0:
+            self.autologin_status.set_text("修改自动登录失败：%s" % ((res.stderr or res.stdout or "权限不足").strip()))
+            self.refresh_autologin()
+            return
+        if want:
+            self.autologin_status.set_text("已开启：重启后自动登录 %s 进入桌面。" % want)
+        else:
+            self.autologin_status.set_text("已关闭：重启后显示登录界面。")
+
+    def on_autologin_toggled(self, _widget):
+        if self._loading:
+            return
+        self.apply_autologin()
+
+    def on_autologin_user_changed(self, _widget):
+        if self._loading:
+            return
+        if self.autologin_check.get_active():
+            self.apply_autologin()
+
+
+def main():
+    win = UserSettings()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

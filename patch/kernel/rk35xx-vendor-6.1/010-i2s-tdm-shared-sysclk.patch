@@ -1,0 +1,33 @@
+From: Hermes <hermes@localhost>
+Subject: [PATCH] ASoC: rockchip: i2s-tdm: share sysclk with slave capture
+
+simple-audio-card calls snd_soc_dai_set_sysclk() with stream=0 for both
+playback and capture. In slave mode rockchip_i2s_tdm_set_fmt() clears
+clk_trcm, so set_sysclk() only records mclk_tx_freq and leaves
+mclk_rx_freq at 0. On capture hw_params() then calls clk_set_rate() with
+rate 0 and fails with -EINVAL (seen on Z93C HDMI-IN I2S3 capture).
+
+Fall back to the other mclk frequency when the selected one is still 0.
+
+--- a/sound/soc/rockchip/rockchip_i2s_tdm.c
++++ b/sound/soc/rockchip/rockchip_i2s_tdm.c
+@@ -1740,9 +1740,19 @@
+ 		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 			*mclk = i2s_tdm->mclk_tx;
+ 			mclk_freq = i2s_tdm->mclk_tx_freq;
++			if (!mclk_freq)
++				mclk_freq = i2s_tdm->mclk_rx_freq;
+ 		} else {
+ 			*mclk = i2s_tdm->mclk_rx;
+ 			mclk_freq = i2s_tdm->mclk_rx_freq;
++			if (!mclk_freq)
++				mclk_freq = i2s_tdm->mclk_tx_freq;
++		}
++
++		if (!mclk_freq) {
++			dev_err(i2s_tdm->dev, "mclk freq is zero for stream %d\n",
++				substream->stream);
++			return -EINVAL;
+ 		}
+ 
+ 		ret = clk_set_rate(*mclk, mclk_freq);

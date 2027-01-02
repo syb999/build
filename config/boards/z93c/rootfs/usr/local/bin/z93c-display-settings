@@ -20,8 +20,6 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 CONF = os.path.expanduser("~/.config/z93c-display.conf")
-AUTOLOGIN_CONF = "/etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf"
-AUTOLOGIN_HELPER = "/usr/local/sbin/z93c-autologin-ctl"
 
 # (label, scale, logical width, logical height)
 RES_OPTS = [
@@ -87,25 +85,11 @@ def save(scale, res):
         pass
 
 
-def read_autologin_user():
-    try:
-        with open(AUTOLOGIN_CONF, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if line.startswith("autologin-user="):
-                    user = line.split("=", 1)[1].strip()
-                    if user:
-                        return user
-    except OSError:
-        pass
-    return None
-
-
 class DisplaySettings(Gtk.Window):
     def __init__(self):
         super().__init__(title="屏幕分辨率 - Sunniwell Z93C")
         self.set_border_width(14)
-        self.set_default_size(460, 360)
+        self.set_default_size(420, 220)
         self.set_position(Gtk.WindowPosition.CENTER)
 
         self.output, self.cur_dims = find_lvds()
@@ -133,26 +117,6 @@ class DisplaySettings(Gtk.Window):
         self.status.set_line_wrap(True)
         self.status.set_halign(Gtk.Align.START)
         box.pack_start(self.status, False, False, 4)
-
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        box.pack_start(sep, False, False, 6)
-
-        login_title = Gtk.Label()
-        login_title.set_markup("<b>登录选项</b>")
-        login_title.set_halign(Gtk.Align.START)
-        box.pack_start(login_title, False, False, 0)
-
-        self._login_loading = True
-        self.login_check = Gtk.CheckButton(label="开机自动登录进入桌面")
-        self.login_check.set_active(read_autologin_user() is not None)
-        box.pack_start(self.login_check, False, False, 0)
-        self.login_status = Gtk.Label()
-        self.login_status.set_line_wrap(True)
-        self.login_status.set_halign(Gtk.Align.START)
-        box.pack_start(self.login_status, False, False, 2)
-        self._update_login_status()
-        self._login_loading = False
-        self.login_check.connect("toggled", self.on_login_toggled)
 
         btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         box.pack_end(btns, False, False, 0)
@@ -213,35 +177,6 @@ class DisplaySettings(Gtk.Window):
     def on_default(self, _widget):
         self.combo.set_active(0)
         self.status.set_text("已选择原生 1920x1080，点击「应用」生效。")
-
-    def _update_login_status(self):
-        user = read_autologin_user()
-        if user:
-            self.login_status.set_text("已开启：重启后自动登录 %s 进入桌面。" % user)
-        else:
-            self.login_status.set_text("已关闭：重启后显示登录界面。")
-
-    def on_login_toggled(self, widget):
-        if self._login_loading:
-            return
-        action = "on" if widget.get_active() else "off"
-        try:
-            proc = subprocess.run(
-                ["sudo", "-n", AUTOLOGIN_HELPER, action],
-                capture_output=True, text=True, timeout=10,
-            )
-        except Exception as exc:  # noqa: BLE001
-            proc = None
-            err = str(exc)
-        if proc is None or proc.returncode != 0:
-            if proc is not None:
-                err = (proc.stderr or proc.stdout or "").strip()
-            self._login_loading = True
-            widget.set_active(not widget.get_active())
-            self._login_loading = False
-            self.login_status.set_text("修改自动登录失败：%s" % (err or "权限不足"))
-            return
-        self._update_login_status()
 
     def on_apply(self, _widget):
         label, scale, w, h = self.selected()

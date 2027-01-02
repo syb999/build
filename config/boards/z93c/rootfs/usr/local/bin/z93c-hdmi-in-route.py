@@ -304,6 +304,136 @@ class Preview:
         return True
 
 
+class HdmiInAudio:
+    """Route HDMI-IN audio (LT6911UXC -> I2S3 -> ALSA card 'rockchip,hdmiin')
+    to the current default output sink with a PulseAudio loopback module."""
+
+    def __init__(self):
+        self.module = None
+        self.alsa_module = None
+        self.source = None
+        self.sink = None
+        self.next_try = 0.0
+
+    @staticmethod
+    def _pactl(*args, timeout=2.0):
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        try:
+            return subprocess.run(["pactl", *args], capture_output=True,
+                                  text=True, timeout=timeout, env=env)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log("pactl %s failed: %s" % (" ".join(args), exc))
+            return None
+
+    def _find_source(self):
+        r = self._pactl("list", "short", "sources")
+        if r is None or r.returncode != 0:
+            return None
+        for line in r.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            name = parts[1]
+            low = name.lower()
+            if low.endswith(".monitor") or ".monitor" in low:
+                continue
+            if "hdmiin" in low or "hdmi-in" in low or "rockchip,hdmiin" in low:
+                return name
+        return None
+
+    @staticmethod
+    def _alsa_card_number():
+        try:
+            with open("/proc/asound/cards", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if "rockchiphdmiin" in line.lower() or "hdmiin" in line.lower():
+                        return line.strip().split()[0]
+        except OSError:
+            pass
+        return None
+
+    def _ensure_source(self):
+        src = self._find_source()
+        if src:
+            return src
+        card = self._alsa_card_number()
+        if card is None:
+            return None
+        r = self._pactl("load-module", "module-alsa-source",
+                        "device=hw:%s,0" % card,
+                        "source_name=z93c_hdmiin",
+                        "channels=2", "rate=48000", "format=s16le")
+        if r is not None and r.returncode == 0 and r.stdout.strip().isdigit():
+            self.alsa_module = r.stdout.strip()
+            self.source = "z93c_hdmiin"
+            log("HDMI-IN audio source module=%s card=%s" % (self.alsa_module, card))
+            return "z93c_hdmiin"
+        log("HDMI-IN audio source load failed: %s"
+            % ((r.stderr or r.stdout).strip() if r else "pactl error"))
+        return None
+
+    def _default_sink(self):
+        r = self._pactl("info")
+        if r is None or r.returncode != 0:
+            return None
+        for line in r.stdout.splitlines():
+            if line.startswith("Default Sink:"):
+                return line.split(":", 1)[1].strip()
+        return None
+
+    def start(self):
+        now = time.monotonic()
+        if now < self.next_try:
+            return
+        src = self._find_source() or self._ensure_source()
+        sink = self._default_sink()
+        if not src or not sink:
+            self.next_try = now + 2.0
+            return
+        if self.module is not None and self.source == src and self.sink == sink:
+            return
+        self.stop_loop()
+        r = self._pactl("load-module", "module-loopback",
+                        "source=" + src, "sink=" + sink,
+                        "latency_msec=50")
+        if r is not None and r.returncode == 0 and r.stdout.strip().isdigit():
+            self.module = r.stdout.strip()
+            self.source = src
+            self.sink = sink
+            log("HDMI-IN audio loopback module=%s source=%s sink=%s"
+                % (self.module, src, sink))
+        else:
+            self.next_try = now + 2.0
+            log("HDMI-IN audio loopback failed: %s"
+                % ((r.stderr or r.stdout).strip() if r else "pactl error"))
+
+    def follow(self):
+        if self.module is None:
+            return
+        sink = self._default_sink()
+        if sink and sink != self.sink:
+            log("HDMI-IN audio: default sink changed -> %s" % sink)
+            self.stop_loop()
+            self.start()
+
+    def stop_loop(self):
+        if self.module is not None:
+            self._pactl("unload-module", self.module)
+            log("HDMI-IN audio loopback removed module=%s" % self.module)
+        self.module = None
+        self.source = None
+        self.sink = None
+
+    def stop(self):
+        self.stop_loop()
+        if self.alsa_module is not None:
+            self._pactl("unload-module", self.alsa_module)
+            log("HDMI-IN audio source removed module=%s" % self.alsa_module)
+        self.alsa_module = None
+
+
 def main():
     # Prevent two daemons in the same user session.
     try:
@@ -331,10 +461,12 @@ def main():
 
     reader = SignalReader()
     preview = Preview()
+    audio = HdmiInAudio()
     high_count = 0
     active = False
     last_state = None
     next_retry = 0.0
+    last_audio_poll = 0.0
     log("daemon started uid=%d display=%s" % (os.getuid(), os.environ.get("DISPLAY", "")))
     try:
         while not stop["flag"]:
@@ -343,6 +475,7 @@ def main():
                 # LT6911 subdev not present yet (or driver rebound): drop preview.
                 if active:
                     preview.stop()
+                    audio.stop()
                     active = False
                     log("signal reader lost; stopped preview")
                 high_count = 0
@@ -355,6 +488,7 @@ def main():
                 high_count = 0
                 if active or preview.proc is not None:
                     preview.stop()
+                    audio.stop()
                     active = False
                     log("HDMI-IN unplugged; preview stopped")
                 time.sleep(0.12)
@@ -367,6 +501,7 @@ def main():
                 if high_count >= 2 and time.monotonic() >= next_retry:
                     if preview.start():
                         active = True
+                        audio.start()
                     else:
                         next_retry = time.monotonic() + 1.5
                 time.sleep(0.12)
@@ -377,11 +512,21 @@ def main():
                     log("preview exited rc=%s while 5V present; retry soon"
                         % preview.proc.returncode)
                     preview.proc = None
+                    audio.stop()
                     active = False
                     high_count = 0
                     next_retry = time.monotonic() + 1.5
+                else:
+                    now = time.monotonic()
+                    if now - last_audio_poll >= 1.0:
+                        last_audio_poll = now
+                        if audio.module is None:
+                            audio.start()
+                        else:
+                            audio.follow()
                 time.sleep(0.12)
     finally:
+        audio.stop()
         preview.stop()
         reader.close()
         log("daemon exiting")

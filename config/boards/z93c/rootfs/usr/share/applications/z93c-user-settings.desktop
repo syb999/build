@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=用户管理
+Comment=修改用户显示名称、密码与开机自动登录
+Keywords=user;account;password;autologin;login;用户;密码;自动登录;
+Exec=/usr/local/bin/z93c-user-settings
+Icon=system-users
+Terminal=false
+Type=Application
+Categories=XFCE;GTK;Settings;DesktopSettings;X-XFCE-SettingsDialog;X-XFCE-SystemSettings;
+StartupNotify=true
+OnlyShowIn=XFCE;
+X-XfcePluggable=true;

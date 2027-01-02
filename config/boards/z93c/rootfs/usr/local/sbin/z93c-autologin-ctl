@@ -17,9 +17,11 @@ status)
 	fi
 	;;
 on)
-	user="${SUDO_USER:-oem}"
+	user="${2:-${SUDO_USER:-oem}}"
 	[ "$user" = "root" ] && user=oem
 	id "$user" >/dev/null 2>&1 || exit 2
+	uid=$(id -u "$user")
+	[ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || exit 2
 	mkdir -p /etc/lightdm/lightdm.conf.d
 	tmp=$(mktemp /etc/lightdm/lightdm.conf.d/.z93c-autologin.XXXXXX)
 	printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nuser-session=xfce\n' "$user" > "$tmp"

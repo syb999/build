@@ -120,7 +120,18 @@ def main():
         for fd in ready:
             try:
                 data = os.read(fd, EVENT_SIZE * 64)
-            except OSError:
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                # A deleted/unplugged evdev node stays readable (POLLERR) and
+                # read() fails with ENODEV forever; close it so the rescan can
+                # reopen the replacement node instead of spinning at 100% CPU.
+                log("evdev error on %s: %s (closing)" % (fds.get(fd, "?"), exc))
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                fds.pop(fd, None)
                 continue
             if not data:
                 try:

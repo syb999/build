@@ -743,6 +743,18 @@
 };
 
 
+&i2s3_2ch {
+	status = "okay";
+	/delete-property/ i2s-lrck-gpio;
+	/delete-property/ rockchip,trcm-sync-tx-only;
+	rockchip,clk-trcm = <1>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s3m1_sclk
+		     &i2s3m1_lrck
+		     &i2s3m1_sdi
+		     &i2s3m1_sdo>;
+};
+
 /* VOP2 IOMMU must be in the VO power domain or the LVDS output can stay
  * black with "Failed to attach iommu device" (same RK356x VOP fix). */
 &vop_mmu {
@@ -757,6 +769,32 @@
 		clock-frequency = <24000000>;
 		clock-output-names = "CLK_CAMERA_24MHZ";
 		#clock-cells = <0>;
+	};
+
+	/* HDMI-IN audio: LT6911UXC I2S output -> I2S3 m1 pins (GPIO4 PC2..PC6),
+	 * codec (dummy) is bitclock/frame master, same as vendor hdmiin-sound. */
+	hdmiin_dc: hdmiin-dc {
+		compatible = "rockchip,dummy-codec";
+		#sound-dai-cells = <0>;
+		status = "okay";
+	};
+
+	hdmiin_sound: hdmiin-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,name = "rockchip,hdmiin";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,bitclock-master = <&hdmiin_codec_dai>;
+		simple-audio-card,frame-master = <&hdmiin_codec_dai>;
+		status = "okay";
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s3_2ch>;
+		};
+
+		hdmiin_codec_dai: simple-audio-card,codec {
+			sound-dai = <&hdmiin_dc>;
+		};
 	};
 
 	/* Headphone jack detect on GPIO0_PC3, same as vendor rk-headset.

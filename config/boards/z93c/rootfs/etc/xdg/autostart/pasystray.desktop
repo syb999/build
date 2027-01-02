@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Pulse audio pasystray
+Comment=pasystray
+Exec=pasystray
+Hidden=true

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Root helper for the Z93C 用户管理 page (full name / password of regular users).
+set -eu
+
+[ "$(id -u)" -eq 0 ] || exit 1
+ACTION="${1:-}"
+[ $# -ge 2 ] || exit 2
+USER_NAME="$2"
+uid=$(id -u "$USER_NAME" 2>/dev/null) || exit 2
+[ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || exit 2
+
+case "$ACTION" in
+set-gecos)
+	shift 2
+	GECOS="$*"
+	usermod -c "$GECOS" "$USER_NAME"
+	printf 'ok\n'
+	;;
+set-password)
+	IFS= read -r PW || true
+	[ -n "$PW" ] || { printf '密码不能为空\n' >&2; exit 2; }
+	printf '%s:%s\n' "$USER_NAME" "$PW" | chpasswd
+	printf 'ok\n'
+	;;
+*)
+	printf 'usage: %s set-gecos USER NAME | set-password USER\n' "$0" >&2
+	exit 2
+	;;
+esac
